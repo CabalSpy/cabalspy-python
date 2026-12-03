@@ -5,14 +5,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Literal
 
-Chain = Literal["solana", "bnb", "base", "eth", "rh"]
+Chain = Literal["solana", "bnb", "base", "eth", "rh", "elysium"]
 WalletType = Literal["kol", "smart", "whale"]
 Period = Literal["6h", "1d", "7d", "30d"]
-Currency = Literal["SOL", "BNB", "ETH"]
+Currency = Literal["SOL", "BNB", "ETH", "HYPE"]
 SignalMode = Literal["cluster", "entry", "exit"]
 AnalyticsMode = Literal["volume_trend", "most_traded", "win_rate", "top_performers"]
 
-CHAINS: tuple[Chain, ...] = ("solana", "bnb", "base", "eth", "rh")
+CHAINS: tuple[Chain, ...] = ("solana", "bnb", "base", "eth", "rh", "elysium")
 
 #: Which wallet types each chain actually has. Mirrors CHAIN_REGISTRY on the server.
 WALLET_TYPES_BY_CHAIN: dict[Chain, tuple[WalletType, ...]] = {
@@ -21,6 +21,7 @@ WALLET_TYPES_BY_CHAIN: dict[Chain, tuple[WalletType, ...]] = {
     "base": ("kol", "smart"),
     "eth": ("kol", "smart"),
     "rh": ("kol", "smart"),
+    "elysium": ("kol", "smart"),
 }
 
 CURRENCY_BY_CHAIN: dict[Chain, Currency] = {
@@ -29,6 +30,7 @@ CURRENCY_BY_CHAIN: dict[Chain, Currency] = {
     "base": "ETH",
     "eth": "ETH",
     "rh": "ETH",
+    "elysium": "HYPE",
 }
 
 #: Chains for which the REST API returns market cap, price and unrealized PNL.

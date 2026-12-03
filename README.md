@@ -1,6 +1,6 @@
 # CabalSpy Python SDK — KOL and smart money wallet tracking API
 
-Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, Base, BNB Chain, Ethereum and Robinhood Chain**.
+Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, Base, BNB Chain, Ethereum, Robinhood Chain and Elysium**.
 
 Track what Key Opinion Leaders, smart money wallets and whales are actually buying — with PnL, holder data, cluster signals, bundle detection and our curated calls. Full REST coverage, seven WebSocket streams, sync and async.
 
@@ -136,6 +136,7 @@ asyncio.run(main())
 | Base | `base` | ETH | `kol`, `smart` |
 | Ethereum | `eth` | ETH | `kol`, `smart` |
 | Robinhood Chain | `rh` | ETH | `kol`, `smart` |
+| Elysium | `elysium` | HYPE | `kol`, `smart` |
 
 Impossible combinations are rejected before a request goes out, so a typo costs no credits:
 
