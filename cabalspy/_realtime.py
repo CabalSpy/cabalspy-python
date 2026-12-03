@@ -131,13 +131,6 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
                 allowed=allowed,
             )
 
-    if stream == "signal" and sub.get("smart") and chain == "eth":
-        raise BadRequestError(
-            "Smart money signals are not available on eth, kol only",
-            code="invalid_parameter",
-            parameter="smart",
-        )
-
     if stream == "balance" and not sub.get("wallet"):
         raise BadRequestError(
             "Stream 'balance' requires wallet", code="missing_parameter", parameter="wallet"

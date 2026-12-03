@@ -468,7 +468,7 @@ class SignalsResource(_Resource):
     ) -> Any:
         """GET /v1/signals — live clusters, entries and exits.
 
-        Smart money is unavailable on eth. Setting any gated filter (``kol``,
+        Setting any gated filter (``kol``,
         ``smart``, ``kol_min_buy``, ``kol_exit``, ``include_wallets``,
         ``min_win_rate``, ``min_token_age`` and so on) switches the server into
         gated mode, which applies an AND gate across wallet types.

@@ -1,6 +1,6 @@
 # CabalSpy Python SDK — KOL and smart money wallet tracking API
 
-Official Python client for the **CabalSpy API**: a realtime multichain data layer for labeled wallets, covering **Solana, Base, BNB Chain, Ethereum and Robinhood Chain**.
+Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, Base, BNB Chain, Ethereum and Robinhood Chain**.
 
 Track what Key Opinion Leaders, smart money wallets and whales are actually buying — with PnL, holder data, cluster signals, bundle detection and our curated calls. Full REST coverage, seven WebSocket streams, sync and async.
 
@@ -134,14 +134,14 @@ asyncio.run(main())
 | Solana | `solana` | SOL | `kol`, `smart`, `whale` |
 | BNB Chain | `bnb` | BNB | `kol`, `smart` |
 | Base | `base` | ETH | `kol`, `smart` |
-| Ethereum | `eth` | ETH | `kol` |
+| Ethereum | `eth` | ETH | `kol`, `smart` |
 | Robinhood Chain | `rh` | ETH | `kol`, `smart` |
 
 Impossible combinations are rejected before a request goes out, so a typo costs no credits:
 
 ```python
 client.wallets.list(blockchain="eth", type="whale")
-# BadRequestError: eth supports only: kol (code=invalid_parameter, parameter=type)
+# BadRequestError: eth supports only: kol, smart (code=invalid_parameter, parameter=type)
 ```
 
 > **Market cap availability differs between REST and websocket.**
@@ -171,9 +171,13 @@ client.transactions.volume(blockchain="rh", type="kol", hours=24)
 client.wallets.leaderboard(blockchain="bnb", type="kol", period="7d")
 ```
 
-### KOL tracking API for Ethereum
+### KOL and smart money tracking API for Ethereum
 
-Ethereum mainnet carries `kol` wallets only; smart money signals are unavailable there.
+Ethereum mainnet carries `kol` and `smart` wallets, denominated in ETH.
+
+```python
+client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
+```
 
 ## Endpoints
 

@@ -19,7 +19,7 @@ WALLET_TYPES_BY_CHAIN: dict[Chain, tuple[WalletType, ...]] = {
     "solana": ("kol", "smart", "whale"),
     "bnb": ("kol", "smart"),
     "base": ("kol", "smart"),
-    "eth": ("kol",),
+    "eth": ("kol", "smart"),
     "rh": ("kol", "smart"),
 }
 
