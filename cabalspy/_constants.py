@@ -60,6 +60,53 @@ CALL_CHAINS: tuple[CallChain, ...] = ("solana", "bnb", "eth", "rh")
 CALL_TIERS: tuple[CallTier, ...] = ("gamble", "moderate", "good", "big", "whale")
 CALL_STATS_PERIODS: tuple[CallStatsPeriod, ...] = ("1d", "7d", "30d", "90d")
 
+DeployerChain = Literal["solana", "bnb", "base", "eth", "rh"]
+DeployerTier = Literal["elite", "good", "moderate", "rising", "cold", "new", "unrated"]
+DeployerMinTier = Literal["all", "elite", "good", "moderate", "rising", "cold", "new"]
+DeployerTokenStatus = Literal["all", "migrated", "bonding", "unconfirmed", "no_launchpad"]
+DeployerActivityType = Literal[
+    "launch",
+    "migration",
+    "dev_buy",
+    "dev_sell",
+    "dev_transfer_in",
+    "dev_transfer_out",
+    "fee_claim",
+]
+DeployerSort = Literal["tier", "migrated", "bond_rate", "recent"]
+DeployerPeriod = Literal["7d", "30d", "90d", "all"]
+DeployerFeedEvent = Literal["all", "launch", "migration"]
+DeployerStreamEvent = Literal["launch", "migration"]
+
+#: Chains with token deployer tracking. Elysium has none.
+DEPLOYER_CHAINS: tuple[DeployerChain, ...] = ("solana", "bnb", "base", "eth", "rh")
+#: Best first. "unrated" means the deployer has no launchpad launches.
+DEPLOYER_TIERS: tuple[DeployerTier, ...] = (
+    "elite", "good", "moderate", "rising", "cold", "new", "unrated",
+)
+#: Accepted by min_tier on deployers.feed and the deployer stream.
+DEPLOYER_MIN_TIERS: tuple[DeployerMinTier, ...] = (
+    "all", "elite", "good", "moderate", "rising", "cold", "new",
+)
+DEPLOYER_TOKEN_STATUSES: tuple[DeployerTokenStatus, ...] = (
+    "all", "migrated", "bonding", "unconfirmed", "no_launchpad",
+)
+DEPLOYER_ACTIVITY_TYPES: tuple[DeployerActivityType, ...] = (
+    "launch",
+    "migration",
+    "dev_buy",
+    "dev_sell",
+    "dev_transfer_in",
+    "dev_transfer_out",
+    "fee_claim",
+)
+DEPLOYER_SORTS: tuple[DeployerSort, ...] = ("tier", "migrated", "bond_rate", "recent")
+DEPLOYER_PERIODS: tuple[DeployerPeriod, ...] = ("7d", "30d", "90d", "all")
+DEPLOYER_FEED_EVENTS: tuple[DeployerFeedEvent, ...] = ("all", "launch", "migration")
+DEPLOYER_STREAM_EVENTS: tuple[DeployerStreamEvent, ...] = ("launch", "migration")
+#: Most deployer wallets one deployer stream subscription can watch.
+DEPLOYER_STREAM_MAX_WALLETS = 500
+
 BATCH_MAX_MINTS = 100
 BATCH_MAX_ADDRESSES = 100
 MAX_LIMIT = 200

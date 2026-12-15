@@ -21,12 +21,28 @@ from ._constants import (
     CALL_STATS_PERIODS,
     CALL_TIERS,
     CHAINS,
+    DEPLOYER_ACTIVITY_TYPES,
+    DEPLOYER_CHAINS,
+    DEPLOYER_FEED_EVENTS,
+    DEPLOYER_MIN_TIERS,
+    DEPLOYER_PERIODS,
+    DEPLOYER_SORTS,
+    DEPLOYER_TIERS,
+    DEPLOYER_TOKEN_STATUSES,
     WALLET_TYPES_BY_CHAIN,
     AnalyticsMode,
     CallChain,
     CallStatsPeriod,
     CallTier,
     Chain,
+    DeployerActivityType,
+    DeployerChain,
+    DeployerFeedEvent,
+    DeployerMinTier,
+    DeployerPeriod,
+    DeployerSort,
+    DeployerTier,
+    DeployerTokenStatus,
     Period,
     SignalMode,
     WalletType,
@@ -47,7 +63,7 @@ __all__ = ["CabalSpy", "AsyncCabalSpy", "Envelope", "DEMO_API_KEY"]
 
 DEFAULT_BASE_URL = "https://api.cabalspy.xyz/v1"
 DEFAULT_WS_URL = "wss://stream.cabalspy.xyz"
-SDK_VERSION = "0.5.0"
+SDK_VERSION = "0.7.0"
 
 #: Public demo key. 20 requests per IP per UTC day, data 15 minutes delayed and
 #: at most 5 rows per list. Use :meth:`CabalSpy.demo` rather than passing it by hand.
@@ -129,6 +145,28 @@ def _validate_chain_type(chain: str, wallet_type: str | None) -> None:
             code="invalid_parameter",
             parameter="type",
             allowed=allowed,
+        )
+
+
+def _validate_deployer_chain(chain: str) -> None:
+    """Deployer tracking covers solana, bnb, base, eth and rh."""
+    if chain not in DEPLOYER_CHAINS:
+        raise BadRequestError(
+            f"Deployer data is not available for blockchain {chain!r}",
+            code="invalid_parameter",
+            parameter="blockchain",
+            allowed=list(DEPLOYER_CHAINS),
+        )
+
+
+def _one_of(value: str | None, allowed: Sequence[str], parameter: str) -> None:
+    """Rejects an unknown enum value before the request, so a typo costs no credits."""
+    if value is not None and value not in allowed:
+        raise BadRequestError(
+            f"Unknown {parameter} {value!r}",
+            code="invalid_parameter",
+            parameter=parameter,
+            allowed=list(allowed),
         )
 
 
@@ -362,6 +400,16 @@ class TokensResource(_Resource):
         if fields is not None:
             body["fields"] = list(fields)
         return self._c._post("/tokens/batch", body)
+
+    def deployer(self, *, blockchain: DeployerChain, mint: str) -> Any:
+        """GET /v1/tokens/deployer — who created this token.
+
+        Returns the token, the deployer card (tier, bond rate, launch counts), the
+        dev's own position in the token, tracked KOL and Smart Money buys and the
+        deployer's other recent tokens. Chains: solana, bnb, base, eth, rh.
+        """
+        _validate_deployer_chain(blockchain)
+        return self._c._get("/tokens/deployer", {"blockchain": blockchain, "mint": mint})
 
 
 class TransactionsResource(_Resource):
@@ -622,6 +670,145 @@ class CallsResource(_Resource):
         )
 
 
+class DeployersResource(_Resource):
+    """Token deployers (the wallets that create tokens): tier, bond rate, launches.
+
+    Chains: solana, bnb, base, eth, rh. To start from a token instead of a wallet,
+    use ``client.tokens.deployer(blockchain=..., mint=...)``. For launches and
+    migrations as they happen, subscribe to ``stream="deployer"`` on the realtime
+    client. To walk every page of ``tokens``, ``activity`` or ``feed`` use
+    ``client.pages("/deployers/tokens", {...})`` and so on.
+
+    Timestamps on these routes are ISO 8601 UTC; :func:`parse_api_date` reads them.
+    """
+
+    def profile(self, *, blockchain: DeployerChain, address: str) -> Any:
+        """GET /v1/deployers/profile — everything about a deployer in one call.
+
+        ``quality`` (tier, confidence, reasons), ``launch_stats``, ``bonding_stats``,
+        ``performance``, ``trading_stats``, ``creator_fees``, ``funding`` and
+        ``tracked_wallets``. Deployers the server has not seen before are loaded on
+        the first request, so that call can take a second longer.
+        """
+        _validate_deployer_chain(blockchain)
+        return self._c._get("/deployers/profile", {"blockchain": blockchain, "address": address})
+
+    def tokens(
+        self,
+        *,
+        blockchain: DeployerChain,
+        address: str,
+        status: DeployerTokenStatus | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/deployers/tokens — every token a deployer created, newest first.
+
+        ``status``: all (default), migrated, bonding, unconfirmed or no_launchpad.
+        ``limit`` 1 to 100, server default 20. For pages, pass ``cursor`` from
+        ``pagination.next_cursor`` (``get_raw`` / ``pages`` return the envelope).
+        """
+        _validate_deployer_chain(blockchain)
+        _one_of(status, DEPLOYER_TOKEN_STATUSES, "status")
+        return self._c._get(
+            "/deployers/tokens",
+            {"blockchain": blockchain, "address": address, "status": status,
+             "limit": limit, "cursor": cursor},
+        )
+
+    def activity(
+        self,
+        *,
+        blockchain: DeployerChain,
+        address: str,
+        types: DeployerActivityType | Sequence[DeployerActivityType] | None = None,
+        mint: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/deployers/activity — a deployer's timeline, newest first.
+
+        ``types`` is one event type, a list or a comma separated string of launch,
+        migration, dev_buy, dev_sell, dev_transfer_in, dev_transfer_out and
+        fee_claim; omit it for all. ``mint`` limits events to one token and reads
+        the dev's trades in it in full. ``limit`` 1 to 200, server default 50.
+        """
+        _validate_deployer_chain(blockchain)
+        return self._c._get(
+            "/deployers/activity",
+            {
+                "blockchain": blockchain,
+                "address": address,
+                "types": _choices(types, DEPLOYER_ACTIVITY_TYPES, "types"),
+                "mint": mint,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+    def leaderboard(
+        self,
+        *,
+        blockchain: DeployerChain,
+        sort: DeployerSort | None = None,
+        period: DeployerPeriod | None = None,
+        tier: DeployerTier | Sequence[DeployerTier] | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        """GET /v1/deployers/leaderboard — the best deployers on a chain.
+
+        ``sort``: tier (default; tier, then migrations), migrated, bond_rate or
+        recent. ``period``: 7d, 30d (default), 90d or all; only deployers who
+        launched in the period are ranked. ``tier`` filters to one or more tiers.
+        ``limit`` 1 to 100, server default 50. Refreshed every 5 minutes.
+        """
+        _validate_deployer_chain(blockchain)
+        _one_of(sort, DEPLOYER_SORTS, "sort")
+        _one_of(period, DEPLOYER_PERIODS, "period")
+        return self._c._get(
+            "/deployers/leaderboard",
+            {
+                "blockchain": blockchain,
+                "sort": sort,
+                "period": period,
+                "tier": _choices(tier, DEPLOYER_TIERS, "tier"),
+                "limit": limit,
+            },
+        )
+
+    def feed(
+        self,
+        *,
+        blockchain: DeployerChain,
+        event: DeployerFeedEvent | None = None,
+        min_tier: DeployerMinTier | None = None,
+        include_instant: bool | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/deployers/feed — recent launches and migrations on a chain.
+
+        ``event``: all (default), launch or migration. ``min_tier`` keeps deployers
+        at that tier or better (elite, good, moderate, rising, cold, new; all for
+        everyone). ``include_instant`` also lists tokens bonded the moment they
+        launched. ``limit`` 1 to 100, server default 20.
+        """
+        _validate_deployer_chain(blockchain)
+        _one_of(event, DEPLOYER_FEED_EVENTS, "event")
+        _one_of(min_tier, DEPLOYER_MIN_TIERS, "min_tier")
+        return self._c._get(
+            "/deployers/feed",
+            {
+                "blockchain": blockchain,
+                "event": event,
+                "min_tier": min_tier,
+                "include_instant": include_instant,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  CLIENTS
 # ═══════════════════════════════════════════════════════════════════════════
@@ -669,6 +856,7 @@ class _BaseClient:
         self.analytics = AnalyticsResource(self)
         self.bundle = BundleResource(self)
         self.calls = CallsResource(self)
+        self.deployers = DeployersResource(self)
 
     @property
     def is_demo(self) -> bool:

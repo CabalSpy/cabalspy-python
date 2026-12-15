@@ -1,8 +1,8 @@
-# CabalSpy Python SDK — KOL and smart money wallet tracking API
+# CabalSpy Python SDK — KOL, smart money and token deployer tracking API
 
 Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, Base, BNB Chain, Ethereum, Robinhood Chain and Elysium**.
 
-Track what Key Opinion Leaders, smart money wallets and whales are actually buying — with PnL, holder data, cluster signals, bundle detection and our curated calls. Full REST coverage, seven WebSocket streams, sync and async.
+Track what Key Opinion Leaders, smart money wallets and whales are actually buying — with PnL, holder data, cluster signals, bundle detection and our curated calls — and check the token deployer behind any launch: tier, bond rate, launch history and the dev's own trades. Full REST coverage, eight WebSocket streams, sync and async.
 
 ```bash
 pip install cabalspy
@@ -14,7 +14,7 @@ Realtime needs one extra dependency:
 pip install "cabalspy[realtime]"
 ```
 
-**What you can build with it:** copy-trading bots, KOL leaderboards, memecoin alert systems, wallet analytics dashboards, bundle and sniper detection, portfolio and PnL trackers.
+**What you can build with it:** copy-trading bots, KOL leaderboards, memecoin alert systems, dev checkers and launch snipers that only follow proven deployers, wallet analytics dashboards, bundle and sniper detection, portfolio and PnL trackers.
 
 ## Try it without signing up
 
@@ -66,6 +66,48 @@ calls = client.calls.list(blockchain="solana", tier=["good", "moderate"])
 stats = client.calls.stats(period="30d")
 print(stats["totals"]["hit_rate"]["2x"], "% of calls reached 2x within 24 h")
 ```
+
+## Deployers
+
+Token deployers are the wallets that create tokens. Every deployer gets a tier from its launchpad history (`elite`, `good`, `moderate`, `rising`, `cold`, `new`, `unrated`), based on how many of its tokens migrated and how recently. Available on `solana`, `bnb`, `base`, `eth` and `rh`.
+
+```python
+# Who created this token, and is the dev any good?
+info = client.tokens.deployer(blockchain="solana", mint="TOKEN_MINT")
+dev = info["deployer"]
+print(dev["tier"], dev["bond_rate_pct"], "dev sold out:", info["deployer_position"]["sold_all"])
+
+# The full record of one deployer
+profile = client.deployers.profile(blockchain="solana", address=dev["wallet"])
+print(profile["quality"]["reasons"], profile["creator_fees"]["total_claimed_usd"])
+
+# Their tokens, their activity (dev sells, transfers, fee claims), the best devs, the latest migrations
+tokens = client.deployers.tokens(blockchain="solana", address=dev["wallet"], status="migrated")
+sells = client.deployers.activity(blockchain="solana", address=dev["wallet"], types=["dev_sell", "dev_transfer_out"])
+board = client.deployers.leaderboard(blockchain="solana", period="7d", tier=["elite", "good"])
+feed = client.deployers.feed(blockchain="solana", event="migration", min_tier="good")
+
+# Walk every page of a cursor paginated deployer route
+for page in client.pages("/deployers/tokens", {"blockchain": "solana", "address": dev["wallet"], "limit": 100}):
+    print(len(page.data["tokens"]))
+```
+
+Live launches and migrations come over the `deployer` stream:
+
+```python
+rt = client.realtime()  # on AsyncCabalSpy
+
+@rt.on("deployer")  # every launch and migration; or listen to "launch" / "migration"
+def on_deployer(msg):
+    data = msg["data"]
+    print(msg["event"], data["token"]["token_symbol"], data["deployer"]["tier"])
+
+await rt.connect()
+await rt.subscribe(stream="deployer", blockchain="solana", events=["migration"], min_tier="good")
+await rt.subscribe(stream="deployer", blockchain="bnb", deployers=["0xfdca..."])  # a watch list, up to 500
+```
+
+Omit `blockchain` for every chain (`deployer.*`). One subscription per chain: subscribing again replaces its filters. `include_instant=True` also sends tokens that were bonded the moment they launched.
 
 ## Async
 
@@ -184,7 +226,7 @@ client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
 
 **Wallets** — `list`, `history`, `lookup`, `leaderboard`, `tracker`, `holdings`, `pnl_calendar`, `connections`, `batch`
 
-**Tokens** — `transactions`, `stats`, `holders`, `batch` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
+**Tokens** — `transactions`, `stats`, `holders`, `batch`, `deployer` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
 
 **Transactions** — `latest`, `timerange` (max 60 min), `count`, `volume` (max 24 h)
 
@@ -195,6 +237,8 @@ client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
 **Bundles** — `get` (Solana only)
 
 **Calls** — `list` (chains `solana`, `bnb`, `eth`, `rh`; tiers `gamble`, `moderate`, `good`, `big`, `whale`), `stats` (periods `1d`, `7d`, `30d`, `90d`). Walk every page with `client.pages("/calls", {...})`. `performance.status` is `"pending"` for about two days, until the call has been measured over 24 h.
+
+**Deployers** — `profile`, `tokens` (status `all`, `migrated`, `bonding`, `unconfirmed`, `no_launchpad`), `activity` (types `launch`, `migration`, `dev_buy`, `dev_sell`, `dev_transfer_in`, `dev_transfer_out`, `fee_claim`), `leaderboard` (sort `tier`, `migrated`, `bond_rate`, `recent`; periods `7d`, `30d`, `90d`, `all`), `feed` (event `launch`, `migration`; `min_tier`); plus `tokens.deployer` for the creator of a token. Chains `solana`, `bnb`, `base`, `eth`, `rh`.
 
 **System** — `health`, `meta`
 

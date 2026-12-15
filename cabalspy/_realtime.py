@@ -20,6 +20,9 @@ Note that ``position_update`` arrives on two different channels with two entirel
 different payloads: ``tx.<chain>.<type>`` sends one wallet and one trade, while
 ``holder.<chain>`` sends every holder of a token. Branch on ``msg["channel"]``, or
 use :func:`is_tx_position_update`.
+
+The deployer stream sends two events, ``launch`` and ``migration``. Every message
+of that stream is also emitted as ``deployer``, so one handler can take both.
 """
 
 from __future__ import annotations
@@ -36,7 +39,17 @@ try:
 except ImportError:  # pip install "cabalspy[realtime]"
     websockets = None  # type: ignore[assignment]
 
-from ._constants import CALL_CHAINS, CALL_TIERS, CHAINS, WALLET_TYPES_BY_CHAIN, wallet_type_is_valid
+from ._constants import (
+    CALL_CHAINS,
+    CALL_TIERS,
+    CHAINS,
+    DEPLOYER_CHAINS,
+    DEPLOYER_MIN_TIERS,
+    DEPLOYER_STREAM_EVENTS,
+    DEPLOYER_STREAM_MAX_WALLETS,
+    WALLET_TYPES_BY_CHAIN,
+    wallet_type_is_valid,
+)
 from ._errors import APIConnectionError, BadRequestError, CabalSpyError
 
 Handler = Callable[[dict[str, Any]], Any]
@@ -50,6 +63,8 @@ GATEWAY_EVENTS = (
     "balance_update",
     "init",
     "call",
+    "launch",
+    "migration",
 )
 
 
@@ -62,6 +77,12 @@ def is_tx_position_update(message: dict[str, Any]) -> bool:
 def is_holder_position_update(message: dict[str, Any]) -> bool:
     """True for the token-wide variant that arrives on the holder channel."""
     return "holders" in (message.get("data") or {})
+
+
+def is_deployer_event(message: dict[str, Any]) -> bool:
+    """True for a launch or migration from the deployer stream."""
+    channel = message.get("channel")
+    return isinstance(channel, str) and channel.startswith("deployer.")
 
 
 def _validate_subscription(sub: dict[str, Any]) -> None:
@@ -104,6 +125,55 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
             )
         return
 
+    if stream == "deployer":
+        chain = sub.get("blockchain", "*")
+        if chain != "*" and chain not in DEPLOYER_CHAINS:
+            raise BadRequestError(
+                f"Unknown blockchain {chain!r}",
+                code="invalid_parameter",
+                parameter="blockchain",
+                allowed=[*DEPLOYER_CHAINS, "*"],
+            )
+        events = sub.get("events")
+        if isinstance(events, str):
+            raise BadRequestError(
+                "events must be a list, for example ['migration']",
+                code="invalid_parameter",
+                parameter="events",
+                allowed=list(DEPLOYER_STREAM_EVENTS),
+            )
+        bad = [e for e in events or [] if e not in DEPLOYER_STREAM_EVENTS]
+        if bad:
+            raise BadRequestError(
+                f"Unknown event {bad[0]!r}",
+                code="invalid_parameter",
+                parameter="events",
+                allowed=list(DEPLOYER_STREAM_EVENTS),
+            )
+        min_tier = sub.get("min_tier")
+        if min_tier is not None and min_tier not in DEPLOYER_MIN_TIERS:
+            raise BadRequestError(
+                f"Unknown min_tier {min_tier!r}",
+                code="invalid_parameter",
+                parameter="min_tier",
+                allowed=list(DEPLOYER_MIN_TIERS),
+            )
+        deployers = sub.get("deployers")
+        if isinstance(deployers, str):
+            raise BadRequestError(
+                "deployers must be a list of wallet addresses",
+                code="invalid_parameter",
+                parameter="deployers",
+            )
+        if deployers is not None and len(deployers) > DEPLOYER_STREAM_MAX_WALLETS:
+            raise BadRequestError(
+                f"At most {DEPLOYER_STREAM_MAX_WALLETS} deployers per subscription, "
+                f"received {len(deployers)}",
+                code="invalid_parameter",
+                parameter="deployers",
+            )
+        return
+
     chain = sub.get("blockchain")
     if not chain:
         raise BadRequestError(
@@ -135,6 +205,20 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
         raise BadRequestError(
             "Stream 'balance' requires wallet", code="missing_parameter", parameter="wallet"
         )
+
+
+def _wire(op: str, sub: dict[str, Any]) -> dict[str, Any]:
+    """The message sent for a subscription.
+
+    The deployer stream is addressed by channel, ``deployer.<chain>`` or
+    ``deployer.*``, which is the form the gateway documents for every chain at once.
+    """
+    if sub.get("stream") == "deployer":
+        rest = {k: v for k, v in sub.items() if k not in ("stream", "blockchain")}
+        if op != "subscribe":
+            rest = {}
+        return {"op": op, "channel": f"deployer.{sub.get('blockchain', '*')}", **rest}
+    return {"op": op, **sub}
 
 
 class CabalSpyRealtime:
@@ -171,8 +255,9 @@ class CabalSpyRealtime:
         """Registers a handler. Usable directly or as a decorator.
 
         Gateway events: position_update, wallet_count, signal, kol_bundle,
-        holder_update, balance_update, init, call.
-        SDK events: open, close, error, ack, message.
+        holder_update, balance_update, init, call, launch, migration.
+        SDK events: open, close, error, ack, message, and deployer (every launch
+        and migration of the deployer stream).
         """
         def register(fn: Handler) -> Handler:
             self._handlers.setdefault(event, []).append(fn)
@@ -217,7 +302,7 @@ class CabalSpyRealtime:
             self._pinger = asyncio.create_task(self._ping_loop())
         await self._emit("open", None)
         for sub in list(self._subs.values()):
-            await self._send({"op": "subscribe", **sub})
+            await self._send(_wire("subscribe", sub))
 
     async def _read_loop(self) -> None:
         try:
@@ -241,6 +326,8 @@ class CabalSpyRealtime:
         event = message.get("event")
         if isinstance(event, str):
             await self._emit(event, message)
+            if is_deployer_event(message):
+                await self._emit("deployer", message)
             return
         kind = message.get("type")
         if kind in ("subscribed", "unsubscribed", "connected"):
@@ -304,22 +391,34 @@ class CabalSpyRealtime:
           balance  blockchain, wallet, wallet_types=[...]
           call     blockchain (solana, bnb, eth, rh or "*", default "*"),
                    tiers=["gamble", "moderate", "good", "big", "whale"]
+          deployer blockchain (solana, bnb, base, eth, rh or "*", default "*"),
+                   events=["launch", "migration"], min_tier="good",
+                   deployers=[...] (up to 500 wallets), include_instant=False
+
+        The deployer stream keeps one subscription per chain: subscribing again to
+        the same chain replaces its filters.
         """
         _validate_subscription(sub)
         if sub.get("stream") == "bundle":
             sub = {**sub, "blockchain": "solana"}
-        elif sub.get("stream") == "call":
+        elif sub.get("stream") in ("call", "deployer"):
             sub = {**sub, "blockchain": sub.get("blockchain", "*")}
+        if sub.get("stream") == "deployer":
+            for field in ("events", "deployers"):
+                if sub.get(field) is not None:
+                    sub[field] = list(sub[field])
         self._subs[self._key(sub)] = sub
-        await self._send({"op": "subscribe", **sub})
+        await self._send(_wire("subscribe", sub))
 
     async def subscribe_channel(self, channel: str) -> None:
         """Channel shorthand, for example "tx.solana.kol.*" or "bundle.solana.<MINT>"."""
         await self._send({"op": "subscribe", "channel": channel})
 
     async def unsubscribe(self, **sub: Any) -> None:
+        if sub.get("stream") in ("call", "deployer"):
+            sub = {**sub, "blockchain": sub.get("blockchain", "*")}
         self._subs.pop(self._key(sub), None)
-        await self._send({"op": "unsubscribe", **sub})
+        await self._send(_wire("unsubscribe", sub))
 
     async def list_subscriptions(self) -> None:
         """Asks the server for its subscription list. The reply arrives as "ack"."""

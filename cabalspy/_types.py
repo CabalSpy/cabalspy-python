@@ -20,7 +20,16 @@ from __future__ import annotations
 
 from typing import Any, Literal, TypedDict
 
-from ._constants import Chain, Currency, WalletType
+from ._constants import (
+    Chain,
+    Currency,
+    DeployerActivityType,
+    DeployerChain,
+    DeployerPeriod,
+    DeployerSort,
+    DeployerTier,
+    WalletType,
+)
 
 # ── envelope ─────────────────────────────────────────────────────────────────
 
@@ -443,6 +452,453 @@ class BundleResponse(TypedDict, total=False):
     blockchain: Literal["solana"]
     token: TokenBlock
     bundles: list[BundleEntry]
+
+
+# ── deployers ────────────────────────────────────────────────────────────────
+#
+# Timestamps on the deployer routes are ISO 8601 UTC ("2026-12-15T12:43:42Z").
+
+TokenBondingStatus = Literal["bonding", "migrated", "unconfirmed", "no_launchpad"]
+TierConfidence = Literal["high", "medium", "low"]
+BondTrend = Literal["improving", "stable", "declining"]
+
+
+class DeployerProfileCard(TypedDict, total=False):
+    """Profile block of a deployer. ``type`` is always "deployer"."""
+
+    name: str
+    image_url: str
+    twitter: str
+    telegram: str
+    blockchain: DeployerChain
+    currency: Currency
+    type: Literal["deployer"]
+
+
+class DeployerQuality(TypedDict, total=False):
+    tier: DeployerTier
+    confidence: TierConfidence
+    reasons: list[str]
+
+
+class LaunchpadCount(TypedDict, total=False):
+    name: str
+    count: int
+
+
+class DeployerLaunchStats(TypedDict, total=False):
+    total_launches: int
+    launches_24h: int
+    launches_7d: int
+    launches_30d: int
+    first_launch_at: str | None
+    last_launch_at: str | None
+    avg_days_between_launches: float | None
+    launchpads: list[LaunchpadCount]
+
+
+class BondStreak(TypedDict, total=False):
+    type: TokenBondingStatus
+    count: int
+
+
+class DeployerBondingStats(TypedDict, total=False):
+    """Instant bonds (launchpads without a curve) are excluded from the rates."""
+
+    launchpad_launches: int
+    migrated_count: int
+    bonding_count: int
+    unconfirmed_count: int
+    instant_bond_count: int
+    bond_rate_pct: float | None
+    recent_bond_rate_pct: float | None
+    recent_outcomes: list[TokenBondingStatus]
+    current_streak: BondStreak | None
+    trend: BondTrend | None
+    fastest_bond_minutes: float | None
+    median_time_to_bond_minutes: float | None
+    avg_time_to_bond_minutes: float | None
+    last_bond_at: str | None
+
+
+class DeployerBestToken(TypedDict, total=False):
+    mint: str
+    token_symbol: str
+    ath_market_cap_usd: float | None
+    ath_at: str | None
+
+
+class DeployerPerformance(TypedDict, total=False):
+    tokens_covered: int
+    reached_100k: int
+    reached_1m: int
+    median_ath_market_cap_usd: float | None
+    avg_ath_market_cap_usd: float | None
+    best_token: DeployerBestToken | None
+    traded_24h_count: int
+    total_volume_24h_usd: float | None
+
+
+class DeployerTradingStats(TypedDict, total=False):
+    """How the dev trades their own tokens."""
+
+    tokens_traded: int
+    buy_txn: int
+    sell_txn: int
+    total_buy: float
+    total_buy_usd: float | None
+    total_sell: float
+    total_sell_usd: float | None
+    realized_pnl: float
+    realized_pnl_usd: float | None
+    closed_count: int
+    win_count: int
+    win_rate_percentage: float | None
+    fully_sold_count: int
+    median_time_to_full_exit_minutes: float | None
+
+
+class DeployerCreatorFees(TypedDict, total=False):
+    """``complete`` is False when the deployer has more tokens than fees were read for."""
+
+    claims_count: int
+    total_claimed: float
+    total_claimed_usd: float | None
+    last_claim_at: str | None
+    complete: bool
+
+
+#: First funding transfer into the wallet. Functional syntax because ``from`` is a
+#: reserved word; read it as ``funding["from"]``. ``source_name`` names the sender
+#: when known, for example an exchange hot wallet.
+DeployerFunding = TypedDict(
+    "DeployerFunding",
+    {
+        "from": str,
+        "source_name": str | None,
+        "amount": float,
+        "currency": Currency,
+        "funded_at": str | None,
+        "signature": str | None,
+    },
+    total=False,
+)
+
+
+class TrackedTopToken(TypedDict, total=False):
+    mint: str
+    token_symbol: str
+    kol_count: int
+    smart_count: int
+    total_buy_usd: float | None
+
+
+class DeployerTrackedWallets(TypedDict, total=False):
+    """KOL and Smart Money wallets that bought any of this deployer's tokens."""
+
+    kol_count: int
+    smart_count: int
+    tokens_bought: int
+    tokens_bought_pct: float | None
+    total_buy: float
+    total_buy_usd: float | None
+    top_tokens: list[TrackedTopToken]
+
+
+class DeployerProfileResponse(TypedDict, total=False):
+    """data of deployers.profile."""
+
+    wallet: str
+    profile: DeployerProfileCard
+    labels: list[str]
+    trading_platform: str | None
+    quality: DeployerQuality
+    launch_stats: DeployerLaunchStats
+    bonding_stats: DeployerBondingStats
+    performance: DeployerPerformance
+    trading_stats: DeployerTradingStats
+    creator_fees: DeployerCreatorFees
+    funding: DeployerFunding | None
+    tracked_wallets: DeployerTrackedWallets
+
+
+class TokenSocials(TypedDict, total=False):
+    twitter: str
+    telegram: str
+    website: str
+
+
+class TokenBonding(TypedDict, total=False):
+    status: TokenBondingStatus
+    progress: float | None
+    bonded_at: str | None
+    time_to_bond_minutes: float | None
+    instant: bool
+    method: Literal["launchpad_milestone", "pool_migration"] | None
+    detected_live: bool
+    pool: str | None
+    pool_address: str | None
+
+
+class DeployerTokenMarket(TypedDict, total=False):
+    """Market values right after a migration can be None until the pool trades."""
+
+    price_usd: float | None
+    market_cap_usd: float | None
+    market_cap: float | None
+    market_cap_currency: Currency
+    ath_market_cap_usd: float | None
+    ath_at: str | None
+    drawdown_from_ath_pct: float | None
+    liquidity_usd: float | None
+    holders_count: int | None
+    volume_24h_usd: float | None
+    buy_txn_24h: int | None
+    sell_txn_24h: int | None
+    traders_24h: int | None
+    price_change_1h_pct: float | None
+    price_change_24h_pct: float | None
+    total_fees_usd: float | None
+    last_trade_at: str | None
+
+
+class TokenDistribution(TypedDict, total=False):
+    """Share of the supply, in percent."""
+
+    top10_pct: float | None
+    dev_pct: float | None
+    insiders_pct: float | None
+    insiders_count: int | None
+    bundlers_pct: float | None
+    bundlers_count: int | None
+    snipers_pct: float | None
+    snipers_count: int | None
+
+
+class TokenSecurity(TypedDict, total=False):
+    """Fields a chain does not have are None."""
+
+    mint_authority_revoked: bool | None
+    freezable: bool | None
+    transfer_pausable: bool | None
+    buy_tax_pct: float | None
+    sell_tax_pct: float | None
+    dexscreener_paid: bool | None
+    twitter_reuse_count: int | None
+
+
+class DeployerPosition(TypedDict, total=False):
+    """The dev's own trades in one token."""
+
+    invested: float
+    invested_usd: float | None
+    sold_value: float
+    sold_value_usd: float | None
+    realized_pnl: float
+    realized_pnl_usd: float | None
+    held: float
+    supply_pct: float | None
+    sold_all: bool
+    buy_txn: int
+    sell_txn: int
+    first_trade_at: str | None
+    last_trade_at: str | None
+
+
+class FirstBuyer(TypedDict, total=False):
+    wallet: str
+    name: str
+    type: WalletType
+
+
+class TokenTrackedWallets(TypedDict, total=False):
+    """KOL and Smart Money buys and sells on one token."""
+
+    kol_count: int
+    smart_count: int
+    total_buy: float
+    total_buy_usd: float | None
+    total_sell: float
+    total_sell_usd: float | None
+    first_buy_at: str | None
+    first_buyer: FirstBuyer | None
+
+
+class DeployerToken(TypedDict, total=False):
+    """A token created by a deployer. Shorter on tokens.deployer and the feed."""
+
+    mint: str
+    token_name: str
+    token_symbol: str
+    image_url: str | None
+    launchpad: str | None
+    launchpad_url: str | None
+    launched_at: str | None
+    token_supply: float | None
+    token_decimals: int | None
+    socials: TokenSocials
+    bonding: TokenBonding
+    market: DeployerTokenMarket
+    distribution: TokenDistribution
+    security: TokenSecurity
+    deployer_position: DeployerPosition
+    tracked_wallets: TokenTrackedWallets
+
+
+class DeployerTokensResponse(TypedDict, total=False):
+    """data of deployers.tokens. Paginated by cursor."""
+
+    wallet: str
+    blockchain: DeployerChain
+    currency: Currency
+    tokens: list[DeployerToken]
+
+
+class DevTradesScope(TypedDict, total=False):
+    tokens_read: list[str]
+    note: str
+
+
+class DeployerActivityEvent(TypedDict, total=False):
+    type: DeployerActivityType
+    timestamp: str
+    mint: str | None
+    token_symbol: str | None
+    value: float | None
+    value_usd: float | None
+    token_amount: float | None
+    supply_pct: float | None
+    counterparty: str | None
+    protocol: str | None
+    signature: str | None
+
+
+class DeployerActivityResponse(TypedDict, total=False):
+    """data of deployers.activity. Paginated by cursor."""
+
+    wallet: str
+    blockchain: DeployerChain
+    currency: Currency
+    dev_trades_scope: DevTradesScope
+    events: list[DeployerActivityEvent]
+
+
+class DeployerCard(TypedDict, total=False):
+    """Short deployer record on tokens.deployer, the feed and the deployer stream."""
+
+    wallet: str
+    profile: DeployerProfileCard
+    tier: DeployerTier
+    tier_confidence: TierConfidence
+    quality_reasons: list[str]
+    total_launches: int
+    migrated_count: int
+    instant_bond_count: int
+    bond_rate_pct: float | None
+    recent_bond_rate_pct: float | None
+    last_launch_at: str | None
+    last_bond_at: str | None
+    labels: list[str]
+
+
+class OtherDeployerToken(TypedDict, total=False):
+    mint: str
+    token_symbol: str
+    launched_at: str | None
+    bonding_status: TokenBondingStatus
+    ath_market_cap_usd: float | None
+
+
+class TokenDeployerResponse(TypedDict, total=False):
+    """data of tokens.deployer."""
+
+    token: DeployerToken
+    deployer: DeployerCard
+    deployer_position: DeployerPosition
+    tracked_wallets: TokenTrackedWallets
+    other_tokens: list[OtherDeployerToken]
+
+
+class LeaderboardBondingStats(TypedDict, total=False):
+    launchpad_launches: int
+    migrated_count: int
+    instant_bond_count: int
+    bond_rate_pct: float | None
+    recent_bond_rate_pct: float | None
+    median_time_to_bond_minutes: float | None
+    last_bond_at: str | None
+    trend: BondTrend | None
+
+
+class DeployerPeriodStats(TypedDict, total=False):
+    launchpad_launches: int
+    migrated_count: int
+    bond_rate_pct: float | None
+
+
+class DeployerLeaderboardEntry(TypedDict, total=False):
+    rank: int
+    wallet: str
+    profile: DeployerProfileCard
+    tier: DeployerTier
+    tier_confidence: TierConfidence
+    total_launches: int
+    last_launch_at: str | None
+    bonding_stats: LeaderboardBondingStats
+    period_stats: DeployerPeriodStats
+
+
+class DeployerCoverage(TypedDict, total=False):
+    deployers_known: int
+    tracking_since: str | None
+
+
+class DeployerLeaderboardResponse(TypedDict, total=False):
+    """data of deployers.leaderboard."""
+
+    blockchain: DeployerChain
+    currency: Currency
+    period: DeployerPeriod
+    sort: DeployerSort
+    coverage: DeployerCoverage
+    leaderboard: list[DeployerLeaderboardEntry]
+
+
+class DeployerFeedItem(TypedDict, total=False):
+    event: Literal["launch", "migration"]
+    timestamp: str
+    token: DeployerToken
+    deployer: DeployerCard
+    tracked_wallets: TokenTrackedWallets | None
+
+
+class DeployerFeedResponse(TypedDict, total=False):
+    """data of deployers.feed. Paginated by cursor."""
+
+    blockchain: DeployerChain
+    currency: Currency
+    events: list[DeployerFeedItem]
+
+
+class DeployerStreamData(TypedDict, total=False):
+    """data of a launch or migration on the deployer stream.
+
+    ``tracked_wallets`` is filled for migrations and None for launches.
+    """
+
+    blockchain: DeployerChain
+    currency: Currency
+    timestamp: str
+    token: DeployerToken
+    deployer: DeployerCard
+    tracked_wallets: TokenTrackedWallets | None
+
+
+class DeployerStreamMessage(TypedDict, total=False):
+    success: bool
+    channel: str
+    event: Literal["launch", "migration"]
+    data: DeployerStreamData
 
 
 # ── system ───────────────────────────────────────────────────────────────────
