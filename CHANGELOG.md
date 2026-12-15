@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 — 2026-12-15
+
+- Fixed: the reply to `list_subscriptions()` now arrives as `"ack"`, as documented. Before, the SDK dropped it.
+- `list_subscriptions(stream=None)` takes an optional stream (`"deployer"`, `"signal"`, `"bundle"`, `"holder"`, `"call"`, `"marketcap"`) to list that stream's subscriptions with their filters.
+
 ## 0.7.0 — 2026-12-15
 
 Token deployers: the wallets that create tokens, with tier, bond rate, launch history and the dev's own trades. Chains `solana`, `bnb`, `base`, `eth`, `rh`.

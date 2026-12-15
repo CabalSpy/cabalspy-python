@@ -330,7 +330,9 @@ class CabalSpyRealtime:
                 await self._emit("deployer", message)
             return
         kind = message.get("type")
-        if kind in ("subscribed", "unsubscribed", "connected"):
+        if kind in ("subscribed", "unsubscribed", "connected") or (
+            isinstance(kind, str) and (kind == "subscriptions" or kind.endswith("_subscriptions"))
+        ):
             await self._emit("ack", message)
             return
         if kind == "error" or message.get("success") is False:
@@ -420,9 +422,15 @@ class CabalSpyRealtime:
         self._subs.pop(self._key(sub), None)
         await self._send(_wire("unsubscribe", sub))
 
-    async def list_subscriptions(self) -> None:
-        """Asks the server for its subscription list. The reply arrives as "ack"."""
-        await self._send({"op": "subscriptions"})
+    async def list_subscriptions(self, stream: str | None = None) -> None:
+        """Asks the server for its subscription list. The reply arrives as "ack".
+
+        Without a stream the server lists the tx, count and balance channels.
+        Pass a stream ("deployer", "signal", "bundle", "holder", "call",
+        "marketcap") to list that stream's subscriptions with their filters;
+        the reply type is then e.g. "deployer_subscriptions".
+        """
+        await self._send({"op": "subscriptions", "stream": stream} if stream else {"op": "subscriptions"})
 
     # ── lifecycle ────────────────────────────────────────────────────────
 

@@ -284,3 +284,20 @@ def test_deployer_events_are_also_emitted_as_deployer() -> None:
     asyncio.run(rt._dispatch(call))
     assert got == {"migration": ["migration"], "deployer": ["migration"], "call": ["call"]}
     assert is_deployer_event(migration) and not is_deployer_event(call)
+
+
+def test_list_subscriptions_replies_arrive_as_ack() -> None:
+    rt, sent = _rt()
+    acks: list[dict[str, Any]] = []
+    rt.on("ack", acks.append)
+
+    async def run() -> None:
+        await rt.list_subscriptions()
+        await rt.list_subscriptions("deployer")
+        await rt._dispatch({"success": True, "type": "subscriptions", "subscriptions": ["tx.solana.kol"], "count": 1})
+        await rt._dispatch({"success": True, "type": "deployer_subscriptions",
+                            "subscriptions": [{"channel": "deployer.solana", "min_tier": "good"}]})
+
+    asyncio.run(run())
+    assert sent == [{"op": "subscriptions"}, {"op": "subscriptions", "stream": "deployer"}]
+    assert [a["type"] for a in acks] == ["subscriptions", "deployer_subscriptions"]
