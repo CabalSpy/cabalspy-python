@@ -243,6 +243,7 @@ class CabalSpyRealtime:
 
         self._ws: Any = None
         self._subs: dict[str, dict[str, Any]] = {}
+        self._channels: list[str] = []
         self._handlers: dict[str, list[Handler]] = {}
         self._attempt = 0
         self._closed = False
@@ -296,23 +297,35 @@ class CabalSpyRealtime:
                 f"Could not connect to {self._safe_url}: {exc}", code="ws_error"
             ) from exc
 
-        self._attempt = 0
         self._reader = asyncio.create_task(self._read_loop())
+        self._stop_pinging()
         if self.ping_interval:
             self._pinger = asyncio.create_task(self._ping_loop())
         await self._emit("open", None)
         for sub in list(self._subs.values()):
             await self._send(_wire("subscribe", sub))
+        for channel in list(self._channels):
+            await self._send({"op": "subscribe", "channel": channel})
+
+    def _stop_pinging(self) -> None:
+        if self._pinger is not None and not self._pinger.done():
+            self._pinger.cancel()
+        self._pinger = None
 
     async def _read_loop(self) -> None:
         try:
-            async for raw in self._ws:
+            # recv() raises on every close. "async for" ends without an exception when
+            # the server closes with 1000 or 1001, which is what a restart looks like.
+            while True:
+                raw = await self._ws.recv()
+                self._attempt = 0
                 try:
                     message = json.loads(raw)
                 except (ValueError, TypeError):
                     continue
                 await self._dispatch(message)
         except websockets.ConnectionClosed as exc:
+            self._stop_pinging()
             await self._emit("close", exc)
             if not self._closed and self.reconnect:
                 await self._schedule_reconnect()
@@ -342,17 +355,18 @@ class CabalSpyRealtime:
             )
 
     async def _schedule_reconnect(self) -> None:
-        delay = min(self.reconnect_delay * (2 ** self._attempt), self.max_reconnect_delay)
-        self._attempt += 1
-        await asyncio.sleep(delay + random.random() * 0.25)
-        if self._closed:
-            return
-        try:
-            await self.connect()
-        except Exception as exc:
-            await self._emit("error", exc)
-            if not self._closed and self.reconnect:
-                await self._schedule_reconnect()
+        while not self._closed and self.reconnect:
+            # The exponent is capped so a long outage cannot overflow the float.
+            delay = min(self.reconnect_delay * 2 ** min(self._attempt, 30), self.max_reconnect_delay)
+            self._attempt += 1
+            await asyncio.sleep(delay + random.random() * 0.25)
+            if self._closed:
+                return
+            try:
+                await self.connect()
+                return
+            except Exception as exc:
+                await self._emit("error", exc)
 
     async def _ping_loop(self) -> None:
         try:
@@ -413,13 +427,33 @@ class CabalSpyRealtime:
         await self._send(_wire("subscribe", sub))
 
     async def subscribe_channel(self, channel: str) -> None:
-        """Channel shorthand, for example "tx.solana.kol.*" or "bundle.solana.<MINT>"."""
+        """Channel shorthand, for example "tx.solana.kol.*" or "bundle.solana.<MINT>".
+
+        Re-sent automatically after a reconnect. End it with :meth:`unsubscribe_channel`.
+        """
+        if channel not in self._channels:
+            self._channels.append(channel)
         await self._send({"op": "subscribe", "channel": channel})
+
+    async def unsubscribe_channel(self, channel: str) -> None:
+        """Ends a subscription made with :meth:`subscribe_channel`."""
+        if channel in self._channels:
+            self._channels.remove(channel)
+        await self._send({"op": "unsubscribe", "channel": channel})
 
     async def unsubscribe(self, **sub: Any) -> None:
         if sub.get("stream") in ("call", "deployer"):
             sub = {**sub, "blockchain": sub.get("blockchain", "*")}
         self._subs.pop(self._key(sub), None)
+        # The same subscription may have been made with subscribe_channel().
+        head = ".".join(
+            str(part)
+            for part in (sub.get("stream"), sub.get("blockchain", "solana"), sub.get("type"))
+            if part
+        )
+        target = sub.get("token") or sub.get("wallet")
+        same = (f"{head}.{target}",) if target and target != "*" else (head, f"{head}.*")
+        self._channels = [c for c in self._channels if c not in same]
         await self._send(_wire("unsubscribe", sub))
 
     async def list_subscriptions(self, stream: str | None = None) -> None:

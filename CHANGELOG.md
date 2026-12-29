@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2 — 2026-12-29
+
+- Fixed: the realtime client now reconnects after the server closes the connection normally (codes 1000 and 1001), for example during a server restart. Before, it stopped without a `close` event and no more data arrived. Please update if you use the streams.
+- Fixed: after a reconnect the ping task of the old connection kept running. There is now always exactly one.
+- Fixed: channels subscribed with `subscribe_channel()` are sent again after a reconnect. New: `unsubscribe_channel()`.
+- Long outages no longer build up a deep call stack, and the wait between attempts only starts over once the server has sent something.
+
 ## 0.7.1 — 2026-12-15
 
 - Fixed: the reply to `list_subscriptions()` now arrives as `"ack"`, as documented. Before, the SDK dropped it.
