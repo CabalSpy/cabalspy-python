@@ -6,6 +6,8 @@ Track what Key Opinion Leaders, smart money wallets and whales are actually buyi
 
 Check the token deployer behind a launch: 380,000+ deployer wallets and 2.7M+ tracked launches on 5 chains, with bond rate, rugs, dev trades and creator fees. Get launches, migrations and rugs pushed to your server with signed webhooks.
 
+For each token you also get its **snipers** and **insiders**: how many there are and how much of the supply they hold (supply share on 5 chains, insider count on 6).
+
 REST, eight WebSocket streams and webhooks, sync and async.
 
 ```bash
