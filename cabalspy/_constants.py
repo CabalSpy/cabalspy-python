@@ -33,13 +33,15 @@ CURRENCY_BY_CHAIN: dict[Chain, Currency] = {
     "elysium": "HYPE",
 }
 
-#: Chains for which the REST API returns market cap, price and unrealized PNL.
-#: On every other chain those REST fields come back None.
-#:
-#: The websocket gateway is different: it computes market cap for all chains, so
-#: position_update, holder_update and signal events carry populated market cap
-#: and unrealized PNL on bnb, base, eth and rh as well.
-MARKETCAP_CHAINS_REST: tuple[Chain, ...] = ("solana",)
+#: Chains for which the REST token endpoints return market cap and price: all of them.
+#: ``token.market_cap_source`` says whether the value is live or comes from the last
+#: tracked trade.
+MARKETCAP_CHAINS_REST: tuple[Chain, ...] = CHAINS
+
+#: Chains for which the REST API returns the live position fields: unrealized PnL,
+#: remaining value and entry market cap. They are None on every other chain. The
+#: holder stream carries them on every chain.
+UNREALIZED_PNL_CHAINS_REST: tuple[Chain, ...] = ("solana",)
 
 PERIODS: tuple[Period, ...] = ("6h", "1d", "7d", "30d")
 SIGNAL_MODES: tuple[SignalMode, ...] = ("cluster", "entry", "exit")
@@ -61,9 +63,11 @@ CALL_TIERS: tuple[CallTier, ...] = ("gamble", "moderate", "good", "big", "whale"
 CALL_STATS_PERIODS: tuple[CallStatsPeriod, ...] = ("1d", "7d", "30d", "90d")
 
 DeployerChain = Literal["solana", "bnb", "base", "eth", "rh"]
-DeployerTier = Literal["elite", "good", "moderate", "rising", "cold", "new", "unrated"]
+DeployerTier = Literal["elite", "good", "moderate", "rising", "cold", "new", "unrated", "rugger"]
 DeployerMinTier = Literal["all", "elite", "good", "moderate", "rising", "cold", "new"]
-DeployerTokenStatus = Literal["all", "migrated", "bonding", "unconfirmed", "no_launchpad"]
+DeployerTokenStatus = Literal[
+    "all", "migrated", "bonding", "unconfirmed", "unknown", "no_curve", "no_launchpad"
+]
 DeployerActivityType = Literal[
     "launch",
     "migration",
@@ -76,20 +80,32 @@ DeployerActivityType = Literal[
 DeployerSort = Literal["tier", "migrated", "bond_rate", "recent"]
 DeployerPeriod = Literal["7d", "30d", "90d", "all"]
 DeployerFeedEvent = Literal["all", "launch", "migration"]
-DeployerStreamEvent = Literal["launch", "migration"]
+DeployerStreamEvent = Literal["launch", "migration", "dev_buy", "dev_sell"]
+DeployerStatsPeriod = Literal["24h", "7d", "30d", "all"]
+BestTokensTier = Literal["all", "elite", "good", "moderate", "rising"]
+BestTokensSort = Literal["ath", "multiple", "after_bond"]
+AlmostBondedChain = Literal["solana", "bnb", "rh"]
+AlmostBondedSort = Literal["progress", "velocity", "eta", "newest"]
+WebhookEvent = Literal["launch", "migration", "almost_bonded", "rug"]
+WebhookStatus = Literal["active", "paused"]
+StreamMode = Literal["full", "events"]
 
 #: Chains with token deployer tracking. Elysium has none.
 DEPLOYER_CHAINS: tuple[DeployerChain, ...] = ("solana", "bnb", "base", "eth", "rh")
-#: Best first. "unrated" means the deployer has no launchpad launches.
+#: Best first, then two tiers outside the ranking: "unrated" has no launches on a
+#: launchpad whose curve can be checked, "rugger" rugged more than 75% of all launches.
+#: The tiers from bond history (elite to new) exist on solana, bnb and rh; on base and
+#: eth a deployer is "unrated" or "rugger".
 DEPLOYER_TIERS: tuple[DeployerTier, ...] = (
-    "elite", "good", "moderate", "rising", "cold", "new", "unrated",
+    "elite", "good", "moderate", "rising", "cold", "new", "unrated", "rugger",
 )
-#: Accepted by min_tier on deployers.feed and the deployer stream.
+#: Accepted by min_tier on deployers.feed, tokens.almost_bonded, webhooks and the
+#: deployer stream.
 DEPLOYER_MIN_TIERS: tuple[DeployerMinTier, ...] = (
     "all", "elite", "good", "moderate", "rising", "cold", "new",
 )
 DEPLOYER_TOKEN_STATUSES: tuple[DeployerTokenStatus, ...] = (
-    "all", "migrated", "bonding", "unconfirmed", "no_launchpad",
+    "all", "migrated", "bonding", "unconfirmed", "unknown", "no_curve", "no_launchpad",
 )
 DEPLOYER_ACTIVITY_TYPES: tuple[DeployerActivityType, ...] = (
     "launch",
@@ -103,9 +119,29 @@ DEPLOYER_ACTIVITY_TYPES: tuple[DeployerActivityType, ...] = (
 DEPLOYER_SORTS: tuple[DeployerSort, ...] = ("tier", "migrated", "bond_rate", "recent")
 DEPLOYER_PERIODS: tuple[DeployerPeriod, ...] = ("7d", "30d", "90d", "all")
 DEPLOYER_FEED_EVENTS: tuple[DeployerFeedEvent, ...] = ("all", "launch", "migration")
-DEPLOYER_STREAM_EVENTS: tuple[DeployerStreamEvent, ...] = ("launch", "migration")
+#: The stream sends dev_buy and dev_sell only when you list them in events.
+DEPLOYER_STREAM_EVENTS: tuple[DeployerStreamEvent, ...] = (
+    "launch", "migration", "dev_buy", "dev_sell",
+)
 #: Most deployer wallets one deployer stream subscription can watch.
 DEPLOYER_STREAM_MAX_WALLETS = 500
+#: Most tokens one deployer stream subscription can watch.
+DEPLOYER_STREAM_MAX_MINTS = 500
+DEPLOYER_STATS_PERIODS: tuple[DeployerStatsPeriod, ...] = ("24h", "7d", "30d", "all")
+BEST_TOKENS_TIERS: tuple[BestTokensTier, ...] = ("all", "elite", "good", "moderate", "rising")
+BEST_TOKENS_SORTS: tuple[BestTokensSort, ...] = ("ath", "multiple", "after_bond")
+
+#: Chains whose launchpad curves are tracked for tokens.almost_bonded.
+ALMOST_BONDED_CHAINS: tuple[AlmostBondedChain, ...] = ("solana", "bnb", "rh")
+ALMOST_BONDED_SORTS: tuple[AlmostBondedSort, ...] = ("progress", "velocity", "eta", "newest")
+
+WEBHOOK_EVENTS: tuple[WebhookEvent, ...] = ("launch", "migration", "almost_bonded", "rug")
+WEBHOOK_STATUSES: tuple[WebhookStatus, ...] = ("active", "paused")
+#: Most deployer wallets one webhook can watch.
+WEBHOOK_MAX_DEPLOYERS = 500
+
+#: Modes of the holder and bundle streams.
+STREAM_MODES: tuple[StreamMode, ...] = ("full", "events")
 
 BATCH_MAX_MINTS = 100
 BATCH_MAX_ADDRESSES = 100
