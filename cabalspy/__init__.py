@@ -1,7 +1,7 @@
 """CabalSpy — realtime multichain data for labeled wallets.
 
 KOL, smart money and whale wallet tracking plus token deployer tracking across
-Solana, BNB Chain, Base, Ethereum and Robinhood Chain.
+Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium.
 
     from cabalspy import CabalSpy
 

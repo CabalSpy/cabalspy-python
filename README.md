@@ -199,7 +199,7 @@ client.wallets.list(blockchain="eth", type="whale")
 
 ### KOL tracking API for Solana
 
-The deepest coverage of the five. Solana is the only chain with `whale` wallets, live market cap, pump.fun bonding curve progress, and the `bundle` endpoint that detects KOL wallets buying through Jito bundles alongside side wallets.
+The deepest coverage of the six. Solana is the only chain with `whale` wallets, live market cap, pump.fun bonding curve progress, and the `bundle` endpoint that detects KOL wallets buying through Jito bundles alongside side wallets.
 
 ```python
 client.bundle.get(mint="MINT_ADDRESS")
