@@ -21,8 +21,9 @@ different payloads: ``tx.<chain>.<type>`` sends one wallet and one trade, while
 ``holder.<chain>`` sends every holder of a token. Branch on ``msg["channel"]``, or
 use :func:`is_tx_position_update`.
 
-The deployer stream sends two events, ``launch`` and ``migration``. Every message
-of that stream is also emitted as ``deployer``, so one handler can take both.
+The deployer stream sends ``launch`` and ``migration``, and ``dev_buy`` and
+``dev_sell`` when you ask for them. Every message of that stream is also emitted as
+``deployer``, so one handler can take them all.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Mapping, Sequence
 from urllib.parse import quote
 
 # Optional: the REST client must import without it. Only connect() needs it.
@@ -46,7 +47,9 @@ from ._constants import (
     DEPLOYER_CHAINS,
     DEPLOYER_MIN_TIERS,
     DEPLOYER_STREAM_EVENTS,
+    DEPLOYER_STREAM_MAX_MINTS,
     DEPLOYER_STREAM_MAX_WALLETS,
+    STREAM_MODES,
     WALLET_TYPES_BY_CHAIN,
     wallet_type_is_valid,
 )
@@ -65,6 +68,8 @@ GATEWAY_EVENTS = (
     "call",
     "launch",
     "migration",
+    "dev_buy",
+    "dev_sell",
 )
 
 
@@ -80,9 +85,42 @@ def is_holder_position_update(message: dict[str, Any]) -> bool:
 
 
 def is_deployer_event(message: dict[str, Any]) -> bool:
-    """True for a launch or migration from the deployer stream."""
+    """True for any event of the deployer stream: launch, migration, dev_buy, dev_sell."""
     channel = message.get("channel")
     return isinstance(channel, str) and channel.startswith("deployer.")
+
+
+def _validate_mode(sub: dict[str, Any]) -> None:
+    """mode and mc_interval of the holder and bundle streams."""
+    mode = sub.get("mode")
+    if mode is not None and mode not in STREAM_MODES:
+        raise BadRequestError(
+            f"Unknown mode {mode!r}",
+            code="invalid_parameter",
+            parameter="mode",
+            allowed=list(STREAM_MODES),
+        )
+    interval = sub.get("mc_interval")
+    if interval is not None and not 1 <= interval <= 30:
+        raise BadRequestError(
+            "mc_interval must be between 1 and 30",
+            code="invalid_parameter",
+            parameter="mc_interval",
+        )
+
+
+def _validate_addresses(sub: dict[str, Any], name: str, what: str, most: int) -> None:
+    value = sub.get(name)
+    if isinstance(value, str):
+        raise BadRequestError(
+            f"{name} must be a list of {what}", code="invalid_parameter", parameter=name
+        )
+    if value is not None and len(value) > most:
+        raise BadRequestError(
+            f"At most {most} {name} per subscription, received {len(value)}",
+            code="invalid_parameter",
+            parameter=name,
+        )
 
 
 def _validate_subscription(sub: dict[str, Any]) -> None:
@@ -97,13 +135,7 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
                 parameter="blockchain",
                 allowed=["solana"],
             )
-        interval = sub.get("mc_interval")
-        if interval is not None and not 1 <= interval <= 30:
-            raise BadRequestError(
-                "mc_interval must be between 1 and 30",
-                code="invalid_parameter",
-                parameter="mc_interval",
-            )
+        _validate_mode(sub)
         return
 
     if stream == "call":
@@ -158,20 +190,8 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
                 parameter="min_tier",
                 allowed=list(DEPLOYER_MIN_TIERS),
             )
-        deployers = sub.get("deployers")
-        if isinstance(deployers, str):
-            raise BadRequestError(
-                "deployers must be a list of wallet addresses",
-                code="invalid_parameter",
-                parameter="deployers",
-            )
-        if deployers is not None and len(deployers) > DEPLOYER_STREAM_MAX_WALLETS:
-            raise BadRequestError(
-                f"At most {DEPLOYER_STREAM_MAX_WALLETS} deployers per subscription, "
-                f"received {len(deployers)}",
-                code="invalid_parameter",
-                parameter="deployers",
-            )
+        _validate_addresses(sub, "deployers", "wallet addresses", DEPLOYER_STREAM_MAX_WALLETS)
+        _validate_addresses(sub, "mints", "token addresses", DEPLOYER_STREAM_MAX_MINTS)
         return
 
     chain = sub.get("blockchain")
@@ -200,6 +220,9 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
                 parameter="type",
                 allowed=allowed,
             )
+
+    if stream == "holder":
+        _validate_mode(sub)
 
     if stream == "balance" and not sub.get("wallet"):
         raise BadRequestError(
@@ -256,9 +279,9 @@ class CabalSpyRealtime:
         """Registers a handler. Usable directly or as a decorator.
 
         Gateway events: position_update, wallet_count, signal, kol_bundle,
-        holder_update, balance_update, init, call, launch, migration.
-        SDK events: open, close, error, ack, message, and deployer (every launch
-        and migration of the deployer stream).
+        holder_update, balance_update, init, call, launch, migration, dev_buy, dev_sell.
+        SDK events: open, close, error, ack, message, and deployer (every event of the
+        deployer stream).
         """
         def register(fn: Handler) -> Handler:
             self._handlers.setdefault(event, []).append(fn)
@@ -394,33 +417,79 @@ class CabalSpyRealtime:
         wtype = sub.get("type") or "+".join(sub.get("wallet_types") or [])
         return f"{sub.get('stream')}:{sub.get('blockchain', 'solana')}:{wtype}:{target}"
 
-    async def subscribe(self, **sub: Any) -> None:
+    async def subscribe(
+        self,
+        *,
+        stream: str | None = None,
+        blockchain: str | None = None,
+        type: str | None = None,
+        token: str | None = None,
+        wallet: str | None = None,
+        wallet_types: Sequence[str] | None = None,
+        mode: str | None = None,
+        mc_interval: int | None = None,
+        kol: Mapping[str, Any] | None = None,
+        smart: Mapping[str, Any] | None = None,
+        include_wallets: Sequence[str] | None = None,
+        exclude_wallets: Sequence[str] | None = None,
+        min_win_rate: float | None = None,
+        min_token_age: float | None = None,
+        max_token_age: float | None = None,
+        tiers: Sequence[str] | None = None,
+        events: Sequence[str] | None = None,
+        min_tier: str | None = None,
+        deployers: Sequence[str] | None = None,
+        mints: Sequence[str] | None = None,
+        min_value_usd: float | None = None,
+        include_instant: bool | None = None,
+        **extra: Any,
+    ) -> None:
         """Subscribes to a stream. Re-sent automatically after a reconnect.
 
         Streams and their fields:
           tx       blockchain, type, token
           count    blockchain, token
-          signal   blockchain, token, kol={...}, smart={...},
-                   include_wallets, exclude_wallets, min_win_rate
-          bundle   token, mode="events"|"full", mc_interval=1..30   (solana only)
-          holder   blockchain, token, wallet_types=[...]
+          signal   blockchain, token, kol={...}, smart={...}, include_wallets,
+                   exclude_wallets, min_win_rate, min_token_age, max_token_age (hours)
+          bundle   token, mode="full"|"events", mc_interval=1..30   (solana only)
+          holder   blockchain, token, wallet_types=[...], mode="full"|"events",
+                   mc_interval=1..30
           balance  blockchain, wallet, wallet_types=[...]
           call     blockchain (solana, bnb, eth, rh or "*", default "*"),
                    tiers=["gamble", "moderate", "good", "big", "whale"]
           deployer blockchain (solana, bnb, base, eth, rh or "*", default "*"),
-                   events=["launch", "migration"], min_tier="good",
-                   deployers=[...] (up to 500 wallets), include_instant=False
+                   events=["launch", "migration", "dev_buy", "dev_sell"],
+                   min_tier="good", deployers=[...] and mints=[...] (up to 500 each),
+                   min_value_usd (dev trades only), include_instant
 
-        The deployer stream keeps one subscription per chain: subscribing again to
-        the same chain replaces its filters.
+        ``mode`` decides how much the holder and bundle streams send, and so how many
+        credits they use: "full" (server default) also sends an update when the market
+        cap moves, at most one every ``mc_interval`` seconds; "events" sends real trades
+        only.
+
+        The deployer stream sends dev_buy and dev_sell only when you list them in
+        ``events``. ``include_instant=False`` leaves out tokens that bonded within 60
+        seconds of launch. It keeps one subscription per chain: subscribing again to the
+        same chain replaces its filters.
         """
+        given = {
+            "stream": stream, "blockchain": blockchain, "type": type, "token": token,
+            "wallet": wallet, "wallet_types": wallet_types, "mode": mode,
+            "mc_interval": mc_interval, "kol": kol, "smart": smart,
+            "include_wallets": include_wallets, "exclude_wallets": exclude_wallets,
+            "min_win_rate": min_win_rate, "min_token_age": min_token_age,
+            "max_token_age": max_token_age, "tiers": tiers, "events": events,
+            "min_tier": min_tier, "deployers": deployers, "mints": mints,
+            "min_value_usd": min_value_usd, "include_instant": include_instant,
+        }
+        sub = {**{k: v for k, v in given.items() if v is not None}, **extra}
         _validate_subscription(sub)
         if sub.get("stream") == "bundle":
             sub = {**sub, "blockchain": "solana"}
         elif sub.get("stream") in ("call", "deployer"):
             sub = {**sub, "blockchain": sub.get("blockchain", "*")}
         if sub.get("stream") == "deployer":
-            for field in ("events", "deployers"):
+            for field in ("events", "deployers", "mints"):
                 if sub.get(field) is not None:
                     sub[field] = list(sub[field])
         self._subs[self._key(sub)] = sub

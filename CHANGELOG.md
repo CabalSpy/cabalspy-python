@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.8.0 — 2026-12-29
+
+Everything the deployer API offers, webhooks, and all filters.
+
+New
+- `client.webhooks`: `create`, `list`, `get`, `update`, `delete`, `test` and `rotate_secret` for signed calls on launches, migrations, almost bonded tokens and rugs. `verify_webhook_signature` checks them in your receiver.
+- `tokens.almost_bonded`: tokens close to completing their curve (`solana`, `bnb`, `rh`).
+- `deployers.history`, `deployers.linked`, `deployers.best_tokens` and `deployers.stats`.
+- `deployers.feed`: `launchpad`, `min_kols`, `min_ath_usd`, `from_` and `to`. `deployers.leaderboard`: `cursor`.
+- `signals.list` and `signals.history` have named arguments for all gated filters, which also take lists. `signals.history`: `min_wallets`. `wallets.history`: `type`.
+- Deployer stream: `dev_buy` and `dev_sell`, `mints` and `min_value_usd`. `subscribe` has named arguments for every option of every stream.
+- Iterators over all pages: `tokens.iter_transactions`, `calls.iter_calls`, `deployers.iter_tokens`, `iter_activity`, `iter_leaderboard` and `iter_feed`.
+- `Envelope.credits_charged` and `client.last_credits_charged`.
+- `ConflictError` for status 409.
+- Types for calls, rugs, fee sharing, after-bond data, dev trades, webhooks and the new routes.
+
+Fixed
+- Valid values were rejected before the request: tier `rugger`, token statuses `unknown` and `no_curve`, stream events `dev_buy` and `dev_sell`.
+- `MARKETCAP_CHAINS_REST` lists every chain: the token endpoints return market cap and price on all of them. New `UNREALIZED_PNL_CHAINS_REST` lists the chains with unrealized PnL over REST (Solana). If you used the first one to decide whether to show unrealized PnL, switch to the second.
+- `mode` and `mc_interval` are checked on the holder stream too.
+- Texts: rate limits count per second, every proven bond counts, the bundle event carries `bundles[]`, `BundleEntry.confidence` is a string.
+
 ## 0.7.2 — 2026-12-29
 
 - Fixed: the realtime client now reconnects after the server closes the connection normally (codes 1000 and 1001), for example during a server restart. Before, it stopped without a `close` event and no more data arrived. Please update if you use the streams.

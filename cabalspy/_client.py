@@ -10,13 +10,18 @@ from __future__ import annotations
 import os
 import random
 import time
-from typing import Any, AsyncIterator, Iterator, Mapping, Sequence
+from typing import Any, AsyncIterator, Iterator, Literal, Mapping, Sequence
+from urllib.parse import quote
 
 import httpx
 
 from ._constants import (
+    ALMOST_BONDED_CHAINS,
+    ALMOST_BONDED_SORTS,
     BATCH_MAX_ADDRESSES,
     BATCH_MAX_MINTS,
+    BEST_TOKENS_SORTS,
+    BEST_TOKENS_TIERS,
     CALL_CHAINS,
     CALL_STATS_PERIODS,
     CALL_TIERS,
@@ -27,10 +32,18 @@ from ._constants import (
     DEPLOYER_MIN_TIERS,
     DEPLOYER_PERIODS,
     DEPLOYER_SORTS,
+    DEPLOYER_STATS_PERIODS,
     DEPLOYER_TIERS,
     DEPLOYER_TOKEN_STATUSES,
     WALLET_TYPES_BY_CHAIN,
+    WEBHOOK_EVENTS,
+    WEBHOOK_MAX_DEPLOYERS,
+    WEBHOOK_STATUSES,
+    AlmostBondedChain,
+    AlmostBondedSort,
     AnalyticsMode,
+    BestTokensSort,
+    BestTokensTier,
     CallChain,
     CallStatsPeriod,
     CallTier,
@@ -41,11 +54,14 @@ from ._constants import (
     DeployerMinTier,
     DeployerPeriod,
     DeployerSort,
+    DeployerStatsPeriod,
     DeployerTier,
     DeployerTokenStatus,
     Period,
     SignalMode,
     WalletType,
+    WebhookEvent,
+    WebhookStatus,
     wallet_type_is_valid,
 )
 from ._errors import (
@@ -63,7 +79,7 @@ __all__ = ["CabalSpy", "AsyncCabalSpy", "Envelope", "DEMO_API_KEY"]
 
 DEFAULT_BASE_URL = "https://api.cabalspy.xyz/v1"
 DEFAULT_WS_URL = "wss://stream.cabalspy.xyz"
-SDK_VERSION = "0.7.2"
+SDK_VERSION = "0.8.0"
 
 #: Public demo key. 20 requests per IP per UTC day, data 15 minutes delayed and
 #: at most 5 rows per list. Use :meth:`CabalSpy.demo` rather than passing it by hand.
@@ -75,9 +91,10 @@ class Envelope:
 
     ``demo`` holds the top-level ``demo`` object the server adds to every response
     made with the demo key (notice, remaining_today, upgrade), and is None otherwise.
+    ``credits_charged`` is what the request cost, from the X-Credits-Charged header.
     """
 
-    __slots__ = ("data", "pagination", "meta", "rate_limit", "status", "demo")
+    __slots__ = ("data", "pagination", "meta", "rate_limit", "status", "demo", "credits_charged")
 
     def __init__(
         self,
@@ -87,6 +104,7 @@ class Envelope:
         rate_limit: RateLimit,
         status: int,
         demo: dict[str, Any] | None = None,
+        credits_charged: int | None = None,
     ) -> None:
         self.data = data
         self.pagination = pagination
@@ -94,6 +112,7 @@ class Envelope:
         self.rate_limit = rate_limit
         self.status = status
         self.demo = demo
+        self.credits_charged = credits_charged
 
     def __repr__(self) -> str:
         keys = list(self.data)[:5] if isinstance(self.data, dict) else type(self.data).__name__
@@ -170,14 +189,35 @@ def _one_of(value: str | None, allowed: Sequence[str], parameter: str) -> None:
         )
 
 
+def _csv(value: Any) -> str | None:
+    """A list as a comma separated string. Strings and single values pass through."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (str, int, float)):
+        return str(value)
+    return ",".join(str(v).strip() for v in value) or None
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 #  RESOURCES  (shared between the sync and async clients)
 # ═══════════════════════════════════════════════════════════════════════════
 
 
+class _Recorder:
+    """Stands in for a client and returns the request a method would send."""
+
+    def _get(self, path: str, params: Mapping[str, Any] | None = None) -> Any:
+        return path, params
+
+
 class _Resource:
     def __init__(self, client: "_BaseClient") -> None:
         self._c = client
+
+    def _iterate(self, method: str, key: str | None, max_pages: int, filters: dict[str, Any]) -> Any:
+        """Walks every page of a list method. Its own checks run before the first request."""
+        path, params = getattr(type(self)(_Recorder()), method)(**filters)  # type: ignore[arg-type]
+        return self._c._items(path, params, key, max_pages)
 
 
 class SystemResource(_Resource):
@@ -218,12 +258,17 @@ class WalletsResource(_Resource):
         address: str,
         limit: int | None = None,
         cursor: str | None = None,
+        type: WalletType | None = None,
     ) -> Any:
-        """GET /v1/wallets/history — trade history. Server default 500, max 1000."""
-        _validate_chain_type(blockchain, None)
+        """GET /v1/wallets/history — trade history. Server default 500, max 1000.
+
+        ``type`` is optional: the server finds the wallet type from the address.
+        """
+        _validate_chain_type(blockchain, type)
         return self._c._get(
             "/wallets/history",
-            {"blockchain": blockchain, "address": address, "limit": limit, "cursor": cursor},
+            {"blockchain": blockchain, "address": address, "type": type, "limit": limit,
+             "cursor": cursor},
         )
 
     def lookup(self, address: str) -> Any:
@@ -344,12 +389,17 @@ class TokensResource(_Resource):
              "cursor": cursor, "since": since},
         )
 
+    def iter_transactions(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every trade over all pages. Same arguments as :meth:`transactions`."""
+        return self._iterate("transactions", "transactions", max_pages, filters)
+
     def stats(self, *, blockchain: Chain, mint: str, type: WalletType | None = None) -> Any:
         """GET /v1/tokens/stats — aggregated token statistics.
 
         Omitting ``type`` merges every wallet type of that chain. Market cap and
         price are filled on every chain; ``market_cap_source`` says whether the
-        value is live or taken from the last tracked trade.
+        value is live or taken from the last tracked trade. Unrealized PnL and
+        remaining value per trader are filled on solana only.
         """
         _validate_chain_type(blockchain, type)
         return self._c._get(
@@ -410,6 +460,54 @@ class TokensResource(_Resource):
         """
         _validate_deployer_chain(blockchain)
         return self._c._get("/tokens/deployer", {"blockchain": blockchain, "mint": mint})
+
+    def almost_bonded(
+        self,
+        *,
+        blockchain: AlmostBondedChain,
+        min_progress: float | None = None,
+        max_progress: float | None = None,
+        min_tier: DeployerMinTier | None = None,
+        sort: AlmostBondedSort | None = None,
+        include_stalled: bool | None = None,
+        min_velocity: float | None = None,
+        max_age_minutes: float | None = None,
+        launchpad: str | Sequence[str] | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        """GET /v1/tokens/almost-bonded — tokens close to completing their curve.
+
+        ``min_progress`` 60 to 99 percent (server default 80). ``sort``: progress
+        (default), velocity (fastest first), eta (soonest first) or newest.
+        ``include_stalled=False`` leaves out curves that have not moved for 5 minutes.
+        ``min_velocity`` is in percentage points per minute. ``launchpad`` is one name
+        or several, for example ``["pumpfun", "meteora-dbc"]``. ``limit`` 1 to 100,
+        server default 25. Chains: solana, bnb, rh.
+        """
+        if blockchain not in ALMOST_BONDED_CHAINS:
+            raise BadRequestError(
+                f"Almost bonded tokens are not available for blockchain {blockchain!r}",
+                code="invalid_parameter",
+                parameter="blockchain",
+                allowed=list(ALMOST_BONDED_CHAINS),
+            )
+        _one_of(min_tier, DEPLOYER_MIN_TIERS, "min_tier")
+        _one_of(sort, ALMOST_BONDED_SORTS, "sort")
+        return self._c._get(
+            "/tokens/almost-bonded",
+            {
+                "blockchain": blockchain,
+                "min_progress": min_progress,
+                "max_progress": max_progress,
+                "min_tier": min_tier,
+                "sort": sort,
+                "include_stalled": include_stalled,
+                "min_velocity": min_velocity,
+                "max_age_minutes": max_age_minutes,
+                "launchpad": _csv(launchpad),
+                "limit": limit,
+            },
+        )
 
 
 class TransactionsResource(_Resource):
@@ -511,15 +609,35 @@ class SignalsResource(_Resource):
         limit: int | None = None,
         min_wallets: int | None = None,
         min_value: float | None = None,
-        hours: int | None = None,
+        hours: float | None = None,
+        kol: str | int | Sequence[int] | None = None,
+        smart: str | int | Sequence[int] | None = None,
+        kol_min_buy: float | None = None,
+        kol_max_buy: float | None = None,
+        kol_exit: str | int | Sequence[int] | None = None,
+        smart_min_buy: float | None = None,
+        smart_max_buy: float | None = None,
+        smart_exit: str | int | Sequence[int] | None = None,
+        include_wallets: str | Sequence[str] | None = None,
+        exclude_wallets: str | Sequence[str] | None = None,
+        min_win_rate: float | None = None,
+        min_token_age: float | None = None,
+        max_token_age: float | None = None,
         **gated: Any,
     ) -> Any:
         """GET /v1/signals — live clusters, entries and exits.
 
-        Setting any gated filter (``kol``,
-        ``smart``, ``kol_min_buy``, ``kol_exit``, ``include_wallets``,
-        ``min_win_rate``, ``min_token_age`` and so on) switches the server into
-        gated mode, which applies an AND gate across wallet types.
+        ``min_wallets`` (server default 3) and ``hours`` (default 1) shape a cluster.
+
+        Setting any of the filters below switches the server into gated mode, which
+        applies an AND gate across wallet types:
+
+        ``kol`` and ``smart`` are the wallet counts at which a signal fires, up to 3
+        values, for example ``3`` or ``[2, 3, 5]``. ``*_min_buy`` and ``*_max_buy``
+        limit how much a wallet bought in the native currency. ``*_exit`` flags an
+        exit when so many wallets or fewer still hold, up to 2 values.
+        ``include_wallets`` and ``exclude_wallets`` take addresses as a list.
+        ``min_win_rate`` is in percent, ``min_token_age`` and ``max_token_age`` in hours.
         """
         _validate_chain_type(blockchain, type)
         params: dict[str, Any] = {
@@ -530,6 +648,19 @@ class SignalsResource(_Resource):
             "min_wallets": min_wallets,
             "min_value": min_value,
             "hours": hours,
+            "kol": _csv(kol),
+            "smart": _csv(smart),
+            "kol_min_buy": kol_min_buy,
+            "kol_max_buy": kol_max_buy,
+            "kol_exit": _csv(kol_exit),
+            "smart_min_buy": smart_min_buy,
+            "smart_max_buy": smart_max_buy,
+            "smart_exit": _csv(smart_exit),
+            "include_wallets": _csv(include_wallets),
+            "exclude_wallets": _csv(exclude_wallets),
+            "min_win_rate": min_win_rate,
+            "min_token_age": min_token_age,
+            "max_token_age": max_token_age,
         }
         params.update(gated)
         return self._c._get("/signals", params)
@@ -542,9 +673,27 @@ class SignalsResource(_Resource):
         days: int | str | None = None,
         limit: int | None = None,
         mode: SignalMode | None = None,
+        min_wallets: int | None = None,
+        kol: str | int | Sequence[int] | None = None,
+        smart: str | int | Sequence[int] | None = None,
+        kol_min_buy: float | None = None,
+        kol_max_buy: float | None = None,
+        kol_exit: str | int | Sequence[int] | None = None,
+        smart_min_buy: float | None = None,
+        smart_max_buy: float | None = None,
+        smart_exit: str | int | Sequence[int] | None = None,
+        include_wallets: str | Sequence[str] | None = None,
+        exclude_wallets: str | Sequence[str] | None = None,
+        min_win_rate: float | None = None,
+        min_token_age: float | None = None,
+        max_token_age: float | None = None,
         **gated: Any,
     ) -> Any:
-        """GET /v1/signals/history — backtest over 7, 30 or 90 days, or "all"."""
+        """GET /v1/signals/history — backtest over 7, 30 or 90 days, or "all".
+
+        ``min_wallets`` (server default 3) is the size of a cluster. The gated filters
+        are the same as in :meth:`list`.
+        """
         _validate_chain_type(blockchain, type)
         params: dict[str, Any] = {
             "blockchain": blockchain,
@@ -552,6 +701,20 @@ class SignalsResource(_Resource):
             "days": days,
             "limit": limit,
             "mode": mode,
+            "min_wallets": min_wallets,
+            "kol": _csv(kol),
+            "smart": _csv(smart),
+            "kol_min_buy": kol_min_buy,
+            "kol_max_buy": kol_max_buy,
+            "kol_exit": _csv(kol_exit),
+            "smart_min_buy": smart_min_buy,
+            "smart_max_buy": smart_max_buy,
+            "smart_exit": _csv(smart_exit),
+            "include_wallets": _csv(include_wallets),
+            "exclude_wallets": _csv(exclude_wallets),
+            "min_win_rate": min_win_rate,
+            "min_token_age": min_token_age,
+            "max_token_age": max_token_age,
         }
         params.update(gated)
         return self._c._get("/signals/history", params)
@@ -631,7 +794,9 @@ class CallsResource(_Resource):
         """GET /v1/calls — newest first, each with its 24 h performance.
 
         ``performance.status`` is "pending" for about two days, until the call has
-        been measured. since and until take ISO 8601 or Unix seconds/milliseconds.
+        been measured. After that it also has the price 30 seconds, 1 minute, 5
+        minutes and 1 hour after the call (``multiple_30s`` and so on). since and
+        until take ISO 8601 or Unix seconds/milliseconds.
         """
         return self._c._get(
             "/calls",
@@ -644,6 +809,10 @@ class CallsResource(_Resource):
                 "cursor": cursor,
             },
         )
+
+    def iter_calls(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every call over all pages. Same arguments as :meth:`list`."""
+        return self._iterate("list", None, max_pages, filters)
 
     def stats(
         self,
@@ -671,13 +840,14 @@ class CallsResource(_Resource):
 
 
 class DeployersResource(_Resource):
-    """Token deployers (the wallets that create tokens): tier, bond rate, launches.
+    """Token deployers (the wallets that create tokens): tier, bond rate, launches, rugs.
 
-    Chains: solana, bnb, base, eth, rh. To start from a token instead of a wallet,
-    use ``client.tokens.deployer(blockchain=..., mint=...)``. For launches and
-    migrations as they happen, subscribe to ``stream="deployer"`` on the realtime
-    client. To walk every page of ``tokens``, ``activity`` or ``feed`` use
-    ``client.pages("/deployers/tokens", {...})`` and so on.
+    Chains: solana, bnb, base, eth, rh. The tiers from bond history exist on solana,
+    bnb and rh; on base and eth a deployer is "unrated" or "rugger". To start from a token instead of a wallet,
+    use ``client.tokens.deployer(blockchain=..., mint=...)``. For launches,
+    migrations and dev trades as they happen, subscribe to ``stream="deployer"`` on
+    the realtime client or use ``client.webhooks``. ``iter_tokens``,
+    ``iter_activity``, ``iter_leaderboard`` and ``iter_feed`` walk every page.
 
     Timestamps on these routes are ISO 8601 UTC; :func:`parse_api_date` reads them.
     """
@@ -685,10 +855,12 @@ class DeployersResource(_Resource):
     def profile(self, *, blockchain: DeployerChain, address: str) -> Any:
         """GET /v1/deployers/profile — everything about a deployer in one call.
 
-        ``quality`` (tier, confidence, reasons), ``launch_stats``, ``bonding_stats``,
-        ``performance``, ``trading_stats``, ``creator_fees``, ``funding`` and
+        ``quality`` (tier, confidence, reasons), ``launch_stats``, ``bonding_stats``
+        (with the rug numbers), ``streaks``, ``after_bond_stats``, ``performance``,
+        ``trading_stats``, ``creator_fees``, ``fee_sharing_stats``, ``funding`` and
         ``tracked_wallets``. Deployers the server has not seen before are loaded on
-        the first request, so that call can take a second longer.
+        the first request, so that call can take a second longer. ``pending`` names
+        the parts that were still loading: ask again after a few seconds.
         """
         _validate_deployer_chain(blockchain)
         return self._c._get("/deployers/profile", {"blockchain": blockchain, "address": address})
@@ -704,7 +876,9 @@ class DeployersResource(_Resource):
     ) -> Any:
         """GET /v1/deployers/tokens — every token a deployer created, newest first.
 
-        ``status``: all (default), migrated, bonding, unconfirmed or no_launchpad.
+        ``status``: all (default), migrated, bonding, unconfirmed, unknown (the curve
+        cannot be checked on chain), no_curve (starts directly in a DEX pool) or
+        no_launchpad.
         ``limit`` 1 to 100, server default 20. For pages, pass ``cursor`` from
         ``pagination.next_cursor`` (``get_raw`` / ``pages`` return the envelope).
         """
@@ -715,6 +889,10 @@ class DeployersResource(_Resource):
             {"blockchain": blockchain, "address": address, "status": status,
              "limit": limit, "cursor": cursor},
         )
+
+    def iter_tokens(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every token over all pages. Same arguments as :meth:`tokens`."""
+        return self._iterate("tokens", "tokens", max_pages, filters)
 
     def activity(
         self,
@@ -746,6 +924,91 @@ class DeployersResource(_Resource):
             },
         )
 
+    def iter_activity(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every event over all pages. Same arguments as :meth:`activity`."""
+        return self._iterate("activity", "events", max_pages, filters)
+
+    def history(
+        self,
+        *,
+        blockchain: DeployerChain,
+        address: str,
+        days: int | None = None,
+        date: str | None = None,
+    ) -> Any:
+        """GET /v1/deployers/history — how a deployer's rating developed.
+
+        One entry per day in ``history`` plus ``tier_changes``. ``days`` 1 to 365,
+        server default 30. With ``date`` ("2026-12-01") the answer has only ``record``,
+        the numbers as of the end of that day in UTC, with the reasons for the tier.
+        """
+        _validate_deployer_chain(blockchain)
+        return self._c._get(
+            "/deployers/history",
+            {"blockchain": blockchain, "address": address, "days": days, "date": date},
+        )
+
+    def linked(
+        self, *, blockchain: DeployerChain, address: str, limit: int | None = None
+    ) -> Any:
+        """GET /v1/deployers/linked — other deployers connected by funding.
+
+        ``relation`` is same_funding_source, funded_this_deployer or
+        funded_by_this_deployer; ``group`` sums up all linked wallets. Shared funding
+        is a strong hint, not proof that one person runs both wallets. ``limit`` 1 to
+        50, server default 25.
+        """
+        _validate_deployer_chain(blockchain)
+        return self._c._get(
+            "/deployers/linked", {"blockchain": blockchain, "address": address, "limit": limit}
+        )
+
+    def best_tokens(
+        self,
+        *,
+        blockchain: DeployerChain,
+        period: DeployerPeriod | None = None,
+        tier: BestTokensTier | Sequence[BestTokensTier] | None = None,
+        sort: BestTokensSort | None = None,
+        include_rugged: bool | None = None,
+        limit: int | None = None,
+    ) -> Any:
+        """GET /v1/deployers/best-tokens — the best bonded tokens of rated deployers.
+
+        ``period``: bonded within 7d (default), 30d, 90d or all. ``tier``: one or more
+        of elite, good, moderate and rising, or all; server default elite and good.
+        ``sort``: ath (default), multiple (all-time high against the start market cap)
+        or after_bond (peak against the market cap at the bond). Tokens that rugged are
+        left out unless ``include_rugged=True``. ``limit`` 1 to 100, server default 20.
+        """
+        _validate_deployer_chain(blockchain)
+        _one_of(period, DEPLOYER_PERIODS, "period")
+        _one_of(sort, BEST_TOKENS_SORTS, "sort")
+        return self._c._get(
+            "/deployers/best-tokens",
+            {
+                "blockchain": blockchain,
+                "period": period,
+                "tier": _choices(tier, BEST_TOKENS_TIERS, "tier"),
+                "sort": sort,
+                "include_rugged": include_rugged,
+                "limit": limit,
+            },
+        )
+
+    def stats(
+        self, *, blockchain: DeployerChain, period: DeployerStatsPeriod | None = None
+    ) -> Any:
+        """GET /v1/deployers/stats — launch statistics of a whole chain.
+
+        Launches, bond rate, rug rate, what happens after the bond, deployers per tier
+        and a comparison of launchpads. ``period``: tokens launched within 24h, 7d
+        (default), 30d or all.
+        """
+        _validate_deployer_chain(blockchain)
+        _one_of(period, DEPLOYER_STATS_PERIODS, "period")
+        return self._c._get("/deployers/stats", {"blockchain": blockchain, "period": period})
+
     def leaderboard(
         self,
         *,
@@ -754,13 +1017,15 @@ class DeployersResource(_Resource):
         period: DeployerPeriod | None = None,
         tier: DeployerTier | Sequence[DeployerTier] | None = None,
         limit: int | None = None,
+        cursor: str | None = None,
     ) -> Any:
         """GET /v1/deployers/leaderboard — the best deployers on a chain.
 
         ``sort``: tier (default; tier, then migrations), migrated, bond_rate or
         recent. ``period``: 7d, 30d (default), 90d or all; only deployers who
         launched in the period are ranked. ``tier`` filters to one or more tiers.
-        ``limit`` 1 to 100, server default 50. Refreshed every 5 minutes.
+        ``limit`` 1 to 100, server default 50. Refreshed about every 10 minutes. A
+        ``cursor`` is valid for 30 minutes and pages through the first 1000 deployers.
         """
         _validate_deployer_chain(blockchain)
         _one_of(sort, DEPLOYER_SORTS, "sort")
@@ -773,8 +1038,13 @@ class DeployersResource(_Resource):
                 "period": period,
                 "tier": _choices(tier, DEPLOYER_TIERS, "tier"),
                 "limit": limit,
+                "cursor": cursor,
             },
         )
+
+    def iter_leaderboard(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every ranked deployer over all pages. Same arguments as :meth:`leaderboard`."""
+        return self._iterate("leaderboard", "leaderboard", max_pages, filters)
 
     def feed(
         self,
@@ -785,13 +1055,24 @@ class DeployersResource(_Resource):
         include_instant: bool | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        launchpad: str | None = None,
+        min_kols: int | None = None,
+        min_ath_usd: float | None = None,
+        from_: str | None = None,
+        to: str | None = None,
     ) -> Any:
         """GET /v1/deployers/feed — recent launches and migrations on a chain.
 
         ``event``: all (default), launch or migration. ``min_tier`` keeps deployers
         at that tier or better (elite, good, moderate, rising, cold, new; all for
-        everyone). ``include_instant`` also lists tokens bonded the moment they
-        launched. ``limit`` 1 to 100, server default 20.
+        everyone). ``launchpad`` keeps one launchpad, for example "pumpfun";
+        ``min_kols`` tokens that so many tracked KOL wallets bought; ``min_ath_usd``
+        tokens whose highest market cap reached that value. ``from_`` and ``to`` take a
+        date ("2026-12-20") or a time ("2026-12-20T10:00:00Z") in UTC; ``from_`` is sent
+        as ``from``, which is a reserved word in Python. ``include_instant`` is kept for
+        compatibility: every proven bond is listed. ``limit`` 1 to 100, server default
+        20. With rare filters a page can be empty while more pages follow, so go on
+        with the cursor or use :meth:`iter_feed`.
         """
         _validate_deployer_chain(blockchain)
         _one_of(event, DEPLOYER_FEED_EVENTS, "event")
@@ -802,11 +1083,143 @@ class DeployersResource(_Resource):
                 "blockchain": blockchain,
                 "event": event,
                 "min_tier": min_tier,
+                "launchpad": launchpad,
+                "min_kols": min_kols,
+                "min_ath_usd": min_ath_usd,
+                "from": from_,
+                "to": to,
                 "include_instant": include_instant,
                 "limit": limit,
                 "cursor": cursor,
             },
         )
+
+    def iter_feed(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every event over all pages. Same arguments as :meth:`feed`."""
+        return self._iterate("feed", "events", max_pages, filters)
+
+
+class WebhooksResource(_Resource):
+    """Deployer webhooks: a signed HTTPS call for launches, migrations, almost bonded
+    tokens and rugs.
+
+    Managing webhooks is free, each delivered event costs 1 credit. An account can have
+    10 webhooks. The public demo and pay per call cannot use them. Check incoming calls
+    with :func:`~cabalspy.verify_webhook_signature`.
+    """
+
+    @staticmethod
+    def _path(id: str, action: str = "") -> str:
+        if not id:
+            raise BadRequestError("id must not be empty", code="missing_parameter", parameter="id")
+        return f"/webhooks/{quote(id, safe='')}{action}"
+
+    @staticmethod
+    def _body(fields: Mapping[str, Any]) -> dict[str, Any]:
+        """The JSON body: checked, with lists as lists and without None."""
+        body = {key: value for key, value in fields.items() if value is not None}
+        for name, allowed in (("events", WEBHOOK_EVENTS), ("chains", DEPLOYER_CHAINS)):
+            if name in body:
+                joined = _choices(body[name], ("all", *allowed), name)
+                if joined is None:
+                    raise BadRequestError(
+                        f"{name} must not be empty", code="invalid_parameter", parameter=name,
+                        allowed=["all", *allowed],
+                    )
+                body[name] = joined.split(",")
+        _one_of(body.get("min_tier"), DEPLOYER_MIN_TIERS, "min_tier")
+        _one_of(body.get("status"), WEBHOOK_STATUSES, "status")
+        if "deployers" in body:
+            wallets = body["deployers"]
+            wallets = [wallets] if isinstance(wallets, str) else list(wallets)
+            if len(wallets) > WEBHOOK_MAX_DEPLOYERS:
+                raise BadRequestError(
+                    f"At most {WEBHOOK_MAX_DEPLOYERS} deployers per webhook, received {len(wallets)}",
+                    code="invalid_parameter",
+                    parameter="deployers",
+                )
+            body["deployers"] = wallets
+        return body
+
+    def create(
+        self,
+        *,
+        url: str,
+        events: WebhookEvent | Literal["all"] | Sequence[WebhookEvent] | None = None,
+        chains: DeployerChain | Literal["all"] | Sequence[DeployerChain] | None = None,
+        min_tier: DeployerMinTier | None = None,
+        deployers: Sequence[str] | None = None,
+        label: str | None = None,
+    ) -> Any:
+        """POST /v1/webhooks — create a webhook.
+
+        The answer has the ``id`` and the signing ``secret``. The secret is shown only
+        here, so store it. ``url`` must use https and a public domain. ``events``:
+        launch, migration (server default), almost_bonded, rug, or "all". ``chains``:
+        solana (server default), bnb, base, eth, rh, or "all". ``deployers`` limits it
+        to up to 500 wallets.
+
+        Not retried after a network or server error, because that could create a second
+        webhook. Check :meth:`list` before you try again.
+        """
+        if not url:
+            raise BadRequestError("url must not be empty", code="missing_parameter", parameter="url")
+        return self._c._write("POST", "/webhooks", self._body({
+            "url": url, "events": events, "chains": chains, "min_tier": min_tier,
+            "deployers": deployers, "label": label,
+        }))
+
+    def list(self) -> Any:
+        """GET /v1/webhooks — your webhooks with status and counters, without secrets."""
+        return self._c._get("/webhooks")
+
+    def get(self, id: str) -> Any:
+        """GET /v1/webhooks/{id} — one webhook with its last 50 deliveries."""
+        return self._c._get(self._path(id))
+
+    def update(
+        self,
+        id: str,
+        *,
+        url: str | None = None,
+        events: WebhookEvent | Literal["all"] | Sequence[WebhookEvent] | None = None,
+        chains: DeployerChain | Literal["all"] | Sequence[DeployerChain] | None = None,
+        min_tier: DeployerMinTier | None = None,
+        deployers: Sequence[str] | None = None,
+        label: str | None = None,
+        status: WebhookStatus | None = None,
+    ) -> Any:
+        """PATCH /v1/webhooks/{id} — change a webhook. Only what you pass changes.
+
+        ``status="paused"`` stops it, ``status="active"`` starts it again, also after it
+        was switched off because of failed deliveries. ``deployers=[]`` removes the
+        wallet filter.
+        """
+        body = self._body({
+            "url": url, "events": events, "chains": chains, "min_tier": min_tier,
+            "deployers": deployers, "label": label, "status": status,
+        })
+        if not body:
+            raise BadRequestError("Nothing to change", code="missing_parameter")
+        return self._c._write("PATCH", self._path(id), body)
+
+    def delete(self, id: str) -> Any:
+        """DELETE /v1/webhooks/{id} — delete a webhook."""
+        return self._c._write("DELETE", self._path(id))
+
+    def test(self, id: str) -> Any:
+        """POST /v1/webhooks/{id}/test — send a recent real event, marked ``test: true``.
+
+        Free of charge. ``delivered`` says whether your address answered with 2xx.
+        """
+        return self._c._write("POST", self._path(id, "/test"))
+
+    def rotate_secret(self, id: str) -> Any:
+        """POST /v1/webhooks/{id}/rotate-secret — create a new signing secret.
+
+        The answer has the new ``secret``. The old one stops working at once.
+        """
+        return self._c._write("POST", self._path(id, "/rotate-secret"))
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -847,6 +1260,8 @@ class _BaseClient:
         self.last_rate_limit = RateLimit()
         #: The ``demo`` object from the most recent response, None unless using the demo key.
         self.last_demo: dict[str, Any] | None = None
+        #: Credits the most recent request cost, None when the server did not say.
+        self.last_credits_charged: int | None = None
 
         self.system = SystemResource(self)
         self.wallets = WalletsResource(self)
@@ -857,6 +1272,7 @@ class _BaseClient:
         self.bundle = BundleResource(self)
         self.calls = CallsResource(self)
         self.deployers = DeployersResource(self)
+        self.webhooks = WebhooksResource(self)
 
     @property
     def is_demo(self) -> bool:
@@ -887,6 +1303,7 @@ class _BaseClient:
             _int_header(response.headers, "X-RateLimit-Reset"),
         )
         self.last_rate_limit = rate_limit
+        self.last_credits_charged = _int_header(response.headers, "X-Credits-Charged")
 
         try:
             parsed: Any = response.json() if response.content else None
@@ -923,6 +1340,7 @@ class _BaseClient:
             rate_limit,
             response.status_code,
             self.last_demo,
+            self.last_credits_charged,
         )
 
     def _connection_error(self, exc: Exception, method: str, path: str) -> APIConnectionError:
@@ -939,13 +1357,19 @@ class _BaseClient:
     def _post(self, path: str, body: Any) -> Any:  # pragma: no cover
         raise NotImplementedError
 
+    def _write(self, method: str, path: str, body: Any = None) -> Any:  # pragma: no cover
+        raise NotImplementedError
+
+    def _items(  # pragma: no cover
+        self, path: str, params: Mapping[str, Any], key: str | None, max_pages: int
+    ) -> Any:
+        raise NotImplementedError
+
     def _get_plain(self, path: str) -> Any:  # pragma: no cover
         raise NotImplementedError
 
     def websocket_url(self) -> str:
         """The gateway URL including the auth query parameter."""
-        from urllib.parse import quote
-
         return f"{self.ws_url}/?apiKey={quote(self._api_key, safe='')}"
 
 
@@ -988,7 +1412,9 @@ class CabalSpy(_BaseClient):
         if self._owns_http:
             self._http.close()
 
-    def _send(self, method: str, path: str, params: Any = None, body: Any = None) -> Envelope:
+    def _send(
+        self, method: str, path: str, params: Any = None, body: Any = None, *, repeatable: bool = True
+    ) -> Envelope:
         url = f"{self.base_url}{path if path.startswith('/') else '/' + path}"
         last: BaseException | None = None
         for attempt in range(self.max_retries + 1):
@@ -1004,11 +1430,15 @@ class CabalSpy(_BaseClient):
                 )
             except httpx.HTTPError as exc:
                 last = self._connection_error(exc, method, path)
+                if not repeatable:
+                    raise last from exc
                 continue
             try:
                 return self._interpret(response, method, path)
             except CabalSpyError as exc:
-                if is_retryable(exc) and attempt < self.max_retries:
+                # A 429 was refused before anything happened, so it is always safe to repeat.
+                again = is_retryable(exc) and (repeatable or isinstance(exc, RateLimitError))
+                if again and attempt < self.max_retries:
                     last = exc
                     continue
                 raise
@@ -1019,6 +1449,15 @@ class CabalSpy(_BaseClient):
 
     def _post(self, path: str, body: Any) -> Any:
         return self._send("POST", path, body=body).data
+
+    def _write(self, method: str, path: str, body: Any = None) -> Any:
+        return self._send(method, path, body=body, repeatable=method != "POST").data
+
+    def _items(
+        self, path: str, params: Mapping[str, Any], key: str | None, max_pages: int
+    ) -> Iterator[Any]:
+        for page in self.pages(path, params, max_pages=max_pages):
+            yield from (page.data if key is None else page.data.get(key)) or ()
 
     def _get_plain(self, path: str) -> Any:
         """For /health and /meta, which answer without the success/data envelope."""
@@ -1105,7 +1544,9 @@ class AsyncCabalSpy(_BaseClient):
         if self._owns_http:
             await self._http.aclose()
 
-    async def _send(self, method: str, path: str, params: Any = None, body: Any = None) -> Envelope:
+    async def _send(
+        self, method: str, path: str, params: Any = None, body: Any = None, *, repeatable: bool = True
+    ) -> Envelope:
         import asyncio
 
         url = f"{self.base_url}{path if path.startswith('/') else '/' + path}"
@@ -1123,11 +1564,15 @@ class AsyncCabalSpy(_BaseClient):
                 )
             except httpx.HTTPError as exc:
                 last = self._connection_error(exc, method, path)
+                if not repeatable:
+                    raise last from exc
                 continue
             try:
                 return self._interpret(response, method, path)
             except CabalSpyError as exc:
-                if is_retryable(exc) and attempt < self.max_retries:
+                # A 429 was refused before anything happened, so it is always safe to repeat.
+                again = is_retryable(exc) and (repeatable or isinstance(exc, RateLimitError))
+                if again and attempt < self.max_retries:
                     last = exc
                     continue
                 raise
@@ -1138,6 +1583,16 @@ class AsyncCabalSpy(_BaseClient):
 
     async def _post(self, path: str, body: Any) -> Any:
         return (await self._send("POST", path, body=body)).data
+
+    async def _write(self, method: str, path: str, body: Any = None) -> Any:
+        return (await self._send(method, path, body=body, repeatable=method != "POST")).data
+
+    async def _items(
+        self, path: str, params: Mapping[str, Any], key: str | None, max_pages: int
+    ) -> AsyncIterator[Any]:
+        async for page in self.pages(path, params, max_pages=max_pages):
+            for item in (page.data if key is None else page.data.get(key)) or ():
+                yield item
 
     async def _get_plain(self, path: str) -> Any:
         response = await self._http.get(

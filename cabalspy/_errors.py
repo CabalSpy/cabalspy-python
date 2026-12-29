@@ -63,11 +63,15 @@ class InsufficientCreditsError(PermissionError_):
 
 
 class NotFoundError(CabalSpyError):
-    """404 — wallet_not_found or token_not_found."""
+    """404 — wallet_not_found, token_not_found, deployer_not_found or webhook_not_found."""
+
+
+class ConflictError(CabalSpyError):
+    """409 — webhook_limit_reached."""
 
 
 class RateLimitError(CabalSpyError):
-    """429 — rate_limit_exceeded."""
+    """429 — rate_limit_exceeded. The limit counts requests per second."""
 
     def __init__(self, message: str, *, retry_after: float | None = None, **kwargs: Any) -> None:
         super().__init__(message, **kwargs)
@@ -108,6 +112,10 @@ class InvalidResponseError(CabalSpyError):
     """The response was not valid JSON, or did not have the expected envelope."""
 
 
+class WebhookVerificationError(CabalSpyError):
+    """An incoming webhook did not pass :func:`~cabalspy.verify_webhook_signature`."""
+
+
 class RateLimit:
     """Rate limit state parsed from the X-RateLimit-* response headers."""
 
@@ -121,7 +129,7 @@ class RateLimit:
     ) -> None:
         self.limit = limit
         self.remaining = remaining
-        #: Unix seconds at which the current minute window resets.
+        #: Unix seconds at which the current window resets. Limits count per second.
         self.reset = reset
 
     def __repr__(self) -> str:
@@ -160,6 +168,8 @@ def error_from_status(
         return PermissionError_(message, **kwargs)
     if status == 404:
         return NotFoundError(message, **kwargs)
+    if status == 409:
+        return ConflictError(message, **kwargs)
     if status == 429:
         if body.get("code") == "demo_limit_reached":
             resets = body.get("resets_in_seconds")

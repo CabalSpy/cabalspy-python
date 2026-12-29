@@ -1,8 +1,12 @@
 # CabalSpy Python SDK — KOL, smart money and token deployer tracking API
 
-Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, Base, BNB Chain, Ethereum, Robinhood Chain and Elysium**.
+Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**.
 
-Track what Key Opinion Leaders, smart money wallets and whales are actually buying — with PnL, holder data, cluster signals, bundle detection and our curated calls — and check the token deployer behind any launch: tier, bond rate, launch history and the dev's own trades. Full REST coverage, eight WebSocket streams, sync and async.
+Track what Key Opinion Leaders, smart money wallets and whales are actually buying, with PnL, holder data, cluster signals, bundle detection and our curated calls.
+
+Check the token deployer behind a launch: 380,000+ deployer wallets and 2.7M+ tracked launches on 5 chains, with bond rate, rugs, dev trades and creator fees. Get launches, migrations and rugs pushed to your server with signed webhooks.
+
+REST, eight WebSocket streams and webhooks, sync and async.
 
 ```bash
 pip install cabalspy
@@ -14,11 +18,11 @@ Realtime needs one extra dependency:
 pip install "cabalspy[realtime]"
 ```
 
-**What you can build with it:** copy-trading bots, KOL leaderboards, memecoin alert systems, dev checkers and launch snipers that only follow proven deployers, wallet analytics dashboards, bundle and sniper detection, portfolio and PnL trackers.
+**What you can build with it:** copy-trading bots, KOL leaderboards, memecoin alert systems, dev checkers, rug alerts and launch snipers that only follow proven deployers, wallet analytics dashboards, bundle and sniper detection, portfolio and PnL trackers.
 
 ## Try it without signing up
 
-The public demo key works on every endpoint and on the websocket, with no account:
+The public demo key works on the REST endpoints and on the websocket, with no account. Webhooks need your own key.
 
 ```python
 from cabalspy import CabalSpy
@@ -69,17 +73,20 @@ print(stats["totals"]["hit_rate"]["2x"], "% of calls reached 2x within 24 h")
 
 ## Deployers
 
-Token deployers are the wallets that create tokens. Every deployer gets a tier from its launchpad history (`elite`, `good`, `moderate`, `rising`, `cold`, `new`, `unrated`), based on how many of its tokens migrated and how recently. Available on `solana`, `bnb`, `base`, `eth` and `rh`.
+Token deployers are the wallets that create tokens. CabalSpy tracks 380,000+ of them with 2.7M+ launches on `solana`, `bnb`, `base`, `eth` and `rh`. They are detected automatically and come on top of the 6,000+ labeled wallets.
+
+Every deployer has a tier. `elite`, `good`, `moderate`, `rising`, `cold` and `new` come from its bond history: every bond proven on chain counts, however fast it was, and elite also needs a record without a single rug. These tiers exist on Solana, BNB Chain and Robinhood Chain. On Base and Ethereum a deployer is `unrated` or `rugger`. `rugger` means that more than 75% of all launches rugged.
 
 ```python
 # Who created this token, and is the dev any good?
 info = client.tokens.deployer(blockchain="solana", mint="TOKEN_MINT")
 dev = info["deployer"]
-print(dev["tier"], dev["bond_rate_pct"], "dev sold out:", info["deployer_position"]["sold_all"])
+position = info["deployer_position"]  # None when the dev never traded the token
+print(dev["tier"], dev["bond_rate_pct"], "dev sold out:", position and position["sold_all"])
 
 # The full record of one deployer
 profile = client.deployers.profile(blockchain="solana", address=dev["wallet"])
-print(profile["quality"]["reasons"], profile["creator_fees"]["total_claimed_usd"])
+print(profile["quality"]["reasons"], profile["bonding_stats"]["rug_rate_pct"])
 
 # Their tokens, their activity (dev sells, transfers, fee claims), the best devs, the latest migrations
 tokens = client.deployers.tokens(blockchain="solana", address=dev["wallet"], status="migrated")
@@ -87,27 +94,90 @@ sells = client.deployers.activity(blockchain="solana", address=dev["wallet"], ty
 board = client.deployers.leaderboard(blockchain="solana", period="7d", tier=["elite", "good"])
 feed = client.deployers.feed(blockchain="solana", event="migration", min_tier="good")
 
-# Walk every page of a cursor paginated deployer route
-for page in client.pages("/deployers/tokens", {"blockchain": "solana", "address": dev["wallet"], "limit": 100}):
-    print(len(page.data["tokens"]))
+# How the rating developed, and who else was funded by the same wallet
+history = client.deployers.history(blockchain="solana", address=dev["wallet"], days=90)
+linked = client.deployers.linked(blockchain="solana", address=dev["wallet"])
+
+# The best tokens of top devs, and the numbers of the whole chain to compare with
+best = client.deployers.best_tokens(blockchain="solana", period="30d", sort="after_bond")
+chain = client.deployers.stats(blockchain="solana", period="7d")
+print(chain["launches"], chain["bond_rate_pct"], chain["rug_rate_pct"])
+
+# Launches since a date that at least 3 KOLs bought, over all pages
+for event in client.deployers.iter_feed(blockchain="solana", event="launch", min_kols=3, from_="2026-12-20"):
+    print(event["timestamp"], event["token"]["token_symbol"], event["deployer"]["tier"])
 ```
 
-Live launches and migrations come over the `deployer` stream:
+Some answers carry `pending`, a list of parts that were still loading. Ask again after a few seconds.
+
+### Almost bonded tokens
+
+Tokens close to completing their curve, on `solana`, `bnb` and `rh`:
+
+```python
+data = client.tokens.almost_bonded(blockchain="solana", min_progress=85, sort="eta", include_stalled=False)
+for token in data["tokens"]:
+    print(token["token_symbol"], token["progress_pct"], token["eta_minutes"])
+```
+
+### Deployer stream
+
+Launches, migrations and dev trades as they happen:
 
 ```python
 rt = client.realtime()  # on AsyncCabalSpy
 
-@rt.on("deployer")  # every launch and migration; or listen to "launch" / "migration"
+@rt.on("deployer")  # every event; or listen to "launch", "migration", "dev_buy", "dev_sell"
 def on_deployer(msg):
     data = msg["data"]
     print(msg["event"], data["token"]["token_symbol"], data["deployer"]["tier"])
 
 await rt.connect()
-await rt.subscribe(stream="deployer", blockchain="solana", events=["migration"], min_tier="good")
+await rt.subscribe(stream="deployer", blockchain="solana", events=["migration", "dev_sell"], min_tier="good", min_value_usd=100)
 await rt.subscribe(stream="deployer", blockchain="bnb", deployers=["0xfdca..."])  # a watch list, up to 500
 ```
 
-Omit `blockchain` for every chain (`deployer.*`). One subscription per chain: subscribing again replaces its filters. `include_instant=True` also sends tokens that were bonded the moment they launched.
+`dev_buy` and `dev_sell` are only sent when you list them in `events`. `mints=[...]` keeps up to 500 tokens, `min_value_usd` leaves out small dev trades. Omit `blockchain` for every chain (`deployer.*`). One subscription per chain: subscribing again replaces its filters. `include_instant=False` leaves out tokens that bonded within 60 seconds of launch.
+
+## Webhooks
+
+Get a signed HTTPS call when a dev launches a token (`launch`), a token bonds (`migration`), gets close to its bond (`almost_bonded`) or rugs (`rug`). Each delivered event costs 1 credit. Managing webhooks is free, and an account can have 10.
+
+```python
+hook = client.webhooks.create(
+    url="https://yourapp.com/hooks/cabalspy",
+    events=["migration", "rug"],
+    chains=["solana"],
+    min_tier="good",
+)
+secret = hook["secret"]  # shown only here, so store it
+
+client.webhooks.test(hook["id"])                      # send a real event, marked "test": true
+client.webhooks.update(hook["id"], status="paused")   # or "active", or any field from create
+client.webhooks.get(hook["id"])["recent_deliveries"]
+client.webhooks.rotate_secret(hook["id"])             # the old secret stops working at once
+client.webhooks.list()["webhooks"]
+client.webhooks.delete(hook["id"])
+```
+
+Check the signature before you trust a call. Pass the raw body, not the parsed JSON:
+
+```python
+from cabalspy import WebhookVerificationError, verify_webhook_signature
+
+# Flask
+@app.post("/hooks/cabalspy")
+def hook():
+    try:
+        event = verify_webhook_signature(request.get_data(), request.headers, SECRET)
+    except WebhookVerificationError:
+        return "", 400
+    if event["event"] == "rug":
+        print(event["data"]["token"]["token_symbol"], "rugged")
+    return "", 204
+```
+
+Answer with a 2xx status within 10 seconds. Retries carry the same `event["id"]`, so use it to skip duplicates.
 
 ## Async
 
@@ -127,7 +197,7 @@ asyncio.run(main())
 
 ## Realtime
 
-One socket carries every stream. Subscriptions are remembered and re-sent after a reconnect.
+One socket carries every stream. If the connection drops or the server restarts, the client reconnects and sends your subscriptions again.
 
 ```python
 import asyncio
@@ -145,7 +215,8 @@ async def main():
 
         @rt.on("kol_bundle")
         def on_bundle(msg):
-            print("bundle", msg["data"]["bundle_id"])
+            for bundle in msg["data"]["bundles"]:
+                print("bundle", bundle["kol_wallet"], bundle["wallet_count"], bundle["confidence"])
 
         @rt.on("call")
         def on_call(msg):
@@ -160,10 +231,13 @@ async def main():
             kol={"min_buy": 2, "entry_at": [3, 5, 10], "exit_at": [2, 0]},
         )
         await rt.subscribe(stream="call", blockchain="solana", tiers=["good"])  # omit blockchain for every chain
+        await rt.subscribe(stream="holder", blockchain="bnb", token="0xTOKEN", mode="events")
         await rt.run_forever()
 
 asyncio.run(main())
 ```
+
+The `holder` and `bundle` streams take `mode` and `mc_interval`, the main control over the credits they use. `mode="full"` (default) also sends an update when the market cap moves, at most one every `mc_interval` seconds (1 to 30). `mode="events"` sends real trades only.
 
 > **`position_update` arrives on two channels with two different payloads.**
 > `tx.<chain>.<type>` sends one wallet and one trade. `holder.<chain>` sends every holder of a
@@ -187,25 +261,24 @@ client.wallets.list(blockchain="eth", type="whale")
 # BadRequestError: eth supports only: kol, smart (code=invalid_parameter, parameter=type)
 ```
 
-> **Market cap availability differs between REST and websocket.**
+> **Market cap and unrealized PnL**
 >
-> On **REST**, `market_cap*`, `price*`, `unrealized_pnl_*` and `remaining_*` are populated for
-> Solana only; on the other chains they come back `None`. Realized PnL, invested amounts, holdings
-> and counters work everywhere.
+> On **REST**, market cap and price of a token are filled on every chain; `market_cap_source` says
+> whether the value is live or from the last tracked trade. `unrealized_pnl_*`, `remaining_*` and
+> `entry_market_cap*` are filled on Solana only and are `None` elsewhere. Realized PnL, invested
+> amounts, holdings and counters work everywhere.
 >
-> On the **websocket gateway** the same fields are populated on every chain, because the gateway
-> runs its own multichain price service. REST also zeroes `unrealized_pnl_*` once a position is
-> fully sold; the gateway does not.
+> The **holder stream** carries unrealized PnL and remaining value on every chain.
 
 ### KOL tracking API for Solana
 
-The deepest coverage of the six. Solana is the only chain with `whale` wallets, live market cap, pump.fun bonding curve progress, and the `bundle` endpoint that detects KOL wallets buying through Jito bundles alongside side wallets.
+The deepest coverage of the six. Solana is the only chain with `whale` wallets, pump.fun bonding curve progress, and the `bundle` endpoint that detects KOL wallets buying through Jito bundles alongside side wallets.
 
 ```python
 client.bundle.get(mint="MINT_ADDRESS")
 ```
 
-### KOL tracking API for Base, BNB Chain and Robinhood Chain
+### KOL tracking API for BNB Chain, Base and Robinhood Chain
 
 All three carry `kol` and `smart` wallets. Robinhood Chain is Robinhood's Ethereum L2 on the Arbitrum Orbit stack, with ETH as the gas token.
 
@@ -222,11 +295,19 @@ Ethereum mainnet carries `kol` and `smart` wallets, denominated in ETH.
 client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
 ```
 
+### KOL and smart money tracking API for Elysium
+
+Elysium, the Hyperliquid L2, carries `kol` and `smart` wallets, denominated in HYPE. Calls and deployer data do not cover it.
+
+```python
+client.wallets.leaderboard(blockchain="elysium", type="kol", period="7d")
+```
+
 ## Endpoints
 
 **Wallets** — `list`, `history`, `lookup`, `leaderboard`, `tracker`, `holdings`, `pnl_calendar`, `connections`, `batch`
 
-**Tokens** — `transactions`, `stats`, `holders`, `batch`, `deployer` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
+**Tokens** — `transactions`, `stats`, `holders`, `batch`, `deployer`, `almost_bonded` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
 
 **Transactions** — `latest`, `timerange` (max 60 min), `count`, `volume` (max 24 h)
 
@@ -236,15 +317,17 @@ client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
 
 **Bundles** — `get` (Solana only)
 
-**Calls** — `list` (chains `solana`, `bnb`, `eth`, `rh`; tiers `gamble`, `moderate`, `good`, `big`, `whale`), `stats` (periods `1d`, `7d`, `30d`, `90d`). Walk every page with `client.pages("/calls", {...})`. `performance.status` is `"pending"` for about two days, until the call has been measured over 24 h.
+**Calls** — `list` (chains `solana`, `bnb`, `eth`, `rh`; tiers `gamble`, `moderate`, `good`, `big`, `whale`), `stats` (periods `1d`, `7d`, `30d`, `90d`). Walk every call with `iter_calls`. `performance.status` is `"pending"` for about two days, until the call has been measured over 24 h. After that it also has `multiple_30s`, `multiple_1m`, `multiple_5m` and `multiple_1h`.
 
-**Deployers** — `profile`, `tokens` (status `all`, `migrated`, `bonding`, `unconfirmed`, `no_launchpad`), `activity` (types `launch`, `migration`, `dev_buy`, `dev_sell`, `dev_transfer_in`, `dev_transfer_out`, `fee_claim`), `leaderboard` (sort `tier`, `migrated`, `bond_rate`, `recent`; periods `7d`, `30d`, `90d`, `all`), `feed` (event `launch`, `migration`; `min_tier`); plus `tokens.deployer` for the creator of a token. Chains `solana`, `bnb`, `base`, `eth`, `rh`.
+**Deployers** — `profile`, `tokens` (status `all`, `migrated`, `bonding`, `unconfirmed`, `unknown`, `no_curve`, `no_launchpad`), `activity` (types `launch`, `migration`, `dev_buy`, `dev_sell`, `dev_transfer_in`, `dev_transfer_out`, `fee_claim`), `history` (rating day by day), `linked` (devs connected by funding), `best_tokens` (sort `ath`, `multiple`, `after_bond`), `stats` (periods `24h`, `7d`, `30d`, `all`), `leaderboard` (sort `tier`, `migrated`, `bond_rate`, `recent`; periods `7d`, `30d`, `90d`, `all`), `feed` (event `launch`, `migration`; `min_tier`, `launchpad`, `min_kols`, `min_ath_usd`, `from_`, `to`); plus `tokens.deployer` for the creator of a token. Chains `solana`, `bnb`, `base`, `eth`, `rh`; `tokens.almost_bonded` covers `solana`, `bnb`, `rh`.
+
+**Webhooks** — `create`, `list`, `get`, `update`, `delete`, `test`, `rotate_secret`; plus `verify_webhook_signature` for your receiver
 
 **System** — `health`, `meta`
 
 Batch endpoints take at most 100 addresses or mints. `wallets.list` and `wallets.leaderboard` return everything when `limit` is omitted.
 
-Setting any gated filter on `signals.list` (`kol`, `smart`, `kol_min_buy`, `kol_exit`, `include_wallets`, `min_win_rate`, `min_token_age`, …) switches the server into gated mode, which applies an AND gate across wallet types.
+Setting any gated filter on `signals.list` or `signals.history` (`kol`, `smart`, `kol_min_buy`, `kol_max_buy`, `kol_exit`, the same for `smart_`, `include_wallets`, `exclude_wallets`, `min_win_rate`, `min_token_age`, `max_token_age`) switches the server into gated mode, which applies an AND gate across wallet types.
 
 ## Errors
 
@@ -267,20 +350,25 @@ except RateLimitError as exc:
 | `AuthenticationError` | 401 | `missing_api_key` |
 | `PermissionError` | 403 | `invalid_api_key` |
 | `InsufficientCreditsError` | 403 | `insufficient_credits` |
-| `NotFoundError` | 404 | `wallet_not_found`, `token_not_found` |
+| `NotFoundError` | 404 | `wallet_not_found`, `token_not_found`, `deployer_not_found`, `webhook_not_found` |
+| `ConflictError` | 409 | `webhook_limit_reached` |
 | `RateLimitError` | 429 | `rate_limit_exceeded` |
 | `DemoLimitError` | 429 | `demo_limit_reached` (subclass of `RateLimitError`) |
 | `ServerError` | 5xx | `internal_error`, `service_unavailable` |
 | `APIConnectionError` | – | network failure, timeout |
+| `WebhookVerificationError` | – | `invalid_signature`, `invalid_timestamp`, `missing_headers`, `invalid_payload`, `invalid_secret` |
 
 Every error carries `.code`, `.request_id` and `.docs`; `BadRequestError` also carries `.parameter` and `.allowed`.
 
-`429` (except `demo_limit_reached`), `5xx` and network errors are retried automatically with exponential backoff and jitter. A server-sent `Retry-After` wins over the SDK's own backoff.
+`429` (except `demo_limit_reached`), `5xx` and network errors are retried automatically with exponential backoff and jitter. A server-sent `Retry-After` wins over the SDK's own backoff. Creating, testing and rotating a webhook is only repeated after a `429`, so nothing happens twice.
+
+Rate limits count requests **per second**, depending on your [plan](https://docs.cabalspy.xyz/pricing).
 
 ```python
 client = CabalSpy(max_retries=3, timeout=15.0)
 client.wallets.lookup(addr)
-print(client.last_rate_limit)   # RateLimit(limit=..., remaining=..., reset=...)
+print(client.last_rate_limit)        # RateLimit(limit=..., remaining=..., reset=...)
+print(client.last_credits_charged)   # credits the last request cost
 ```
 
 ## Timestamps
@@ -294,7 +382,7 @@ parse_api_date("2026-07-25 21:33:14")   # 2026-07-25 21:33:14+00:00, always UTC
 parse_api_date("2026-07-25T21:33:14Z")  # ISO works too
 ```
 
-Only `meta.timestamp` is proper ISO 8601.
+`meta.timestamp` and all timestamps on the call, deployer and webhook routes are proper ISO 8601.
 
 ## A note on `realized_pnl`
 
@@ -302,7 +390,18 @@ It is computed as `total_sell - total_buy`. A wallet that has bought and not yet
 
 ## Pagination
 
-`pages()` yields whole envelopes, since the key holding the array differs per endpoint.
+The `iter_` methods yield single items over all pages and take the same filters as the method they belong to: `tokens.iter_transactions`, `calls.iter_calls`, `deployers.iter_tokens`, `iter_activity`, `iter_leaderboard` and `iter_feed`. Every page is a request; `max_pages` (default 100) sets the limit.
+
+```python
+for sell in client.deployers.iter_activity(blockchain="solana", address=addr, types="dev_sell"):
+    print(sell["timestamp"], sell["value_usd"])
+
+# On AsyncCabalSpy
+async for call in client.calls.iter_calls(blockchain="solana"):
+    ...
+```
+
+`pages()` works for every route and yields whole envelopes, since the key holding the array differs per endpoint.
 
 ```python
 for page in client.pages("/wallets/history", {"blockchain": "solana", "address": addr, "limit": 20}):
@@ -344,9 +443,10 @@ Full API reference: [docs.cabalspy.xyz](https://docs.cabalspy.xyz) · free API k
 
 ## Related
 
-- [SDK overview](https://www.cabalspy.xyz/sdks/) on cabalspy.xyz · [KOL API](https://www.cabalspy.xyz/kol-api/) · [Smart Money API](https://www.cabalspy.xyz/smart-money-api/) · [use cases](https://www.cabalspy.xyz/use-cases/)
+- [SDK overview](https://www.cabalspy.xyz/sdks/) on cabalspy.xyz · [KOL API](https://www.cabalspy.xyz/kol-api/) · [Smart Money API](https://www.cabalspy.xyz/smart-money-api/) · [Deployer API](https://docs.cabalspy.xyz/deployer-profile) · [use cases](https://www.cabalspy.xyz/use-cases/)
 - SDKs: [TypeScript](https://www.npmjs.com/package/cabalspy) · [Python](https://pypi.org/project/cabalspy/) · [Rust](https://crates.io/crates/cabalspy)
 - x402 clients (pay per request, no API key): [TypeScript](https://www.npmjs.com/package/cabalspy-x402) · [Python](https://pypi.org/project/cabalspy-x402/)
+- [CabalSpy ID](https://docs.cabalspy.xyz/cabalspy-id) — sign in with X and social trading features for your app: [Python](https://pypi.org/project/cabalspy-id/) · [TypeScript](https://www.npmjs.com/package/cabalspy-id)
 - [MCP server](https://www.cabalspy.xyz/mcp/) — for Claude, Cursor and VS Code
 - [CabalSpy Terminal](https://app.cabalspy.xyz/) — trade with the same wallet data
 
