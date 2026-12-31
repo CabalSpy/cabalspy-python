@@ -26,6 +26,7 @@ from ._constants import (
     CALL_STATS_PERIODS,
     CALL_TIERS,
     CHAINS,
+    CLASSIFY_MAX_ADDRESSES,
     DEPLOYER_ACTIVITY_TYPES,
     DEPLOYER_CHAINS,
     DEPLOYER_FEED_EVENTS,
@@ -35,10 +36,23 @@ from ._constants import (
     DEPLOYER_STATS_PERIODS,
     DEPLOYER_TIERS,
     DEPLOYER_TOKEN_STATUSES,
+    FIRST_BUYER_ROLES,
+    SNIPERS_BATCH_MAX_MINTS,
+    SNIPER_ACTIVITY_TYPES,
+    SNIPER_CHAINS,
+    SNIPER_CHART_INTERVALS,
+    SNIPER_CLASSES,
+    SNIPER_EVENTS,
+    SNIPER_PERIODS,
+    SNIPER_SORTS,
+    SNIPER_STATUSES,
+    SNIPES_SORTS,
+    TOKEN_SNIPERS_SORTS,
     WALLET_TYPES_BY_CHAIN,
     WEBHOOK_EVENTS,
     WEBHOOK_MAX_DEPLOYERS,
     WEBHOOK_STATUSES,
+    WEBHOOK_TYPES,
     AlmostBondedChain,
     AlmostBondedSort,
     AnalyticsMode,
@@ -57,11 +71,23 @@ from ._constants import (
     DeployerStatsPeriod,
     DeployerTier,
     DeployerTokenStatus,
+    FirstBuyerRole,
     Period,
     SignalMode,
+    SniperActivityType,
+    SniperChain,
+    SniperChartInterval,
+    SniperClass,
+    SniperEvent,
+    SniperPeriod,
+    SniperSort,
+    SniperStatus,
+    SnipesSort,
+    TokenSnipersSort,
     WalletType,
     WebhookEvent,
     WebhookStatus,
+    WebhookType,
     wallet_type_is_valid,
 )
 from ._errors import (
@@ -79,7 +105,7 @@ __all__ = ["CabalSpy", "AsyncCabalSpy", "Envelope", "DEMO_API_KEY"]
 
 DEFAULT_BASE_URL = "https://api.cabalspy.xyz/v1"
 DEFAULT_WS_URL = "wss://stream.cabalspy.xyz"
-SDK_VERSION = "0.8.0"
+SDK_VERSION = "0.9.0"
 
 #: Public demo key. 20 requests per IP per UTC day, data 15 minutes delayed and
 #: at most 5 rows per list. Use :meth:`CabalSpy.demo` rather than passing it by hand.
@@ -176,6 +202,33 @@ def _validate_deployer_chain(chain: str) -> None:
             parameter="blockchain",
             allowed=list(DEPLOYER_CHAINS),
         )
+
+
+def _validate_sniper_chain(chain: str) -> None:
+    """Sniper tracking covers solana, bnb, base, eth and rh."""
+    if chain not in SNIPER_CHAINS:
+        raise BadRequestError(
+            f"Sniper data is not available for blockchain {chain!r}",
+            code="invalid_parameter",
+            parameter="blockchain",
+            allowed=list(SNIPER_CHAINS),
+        )
+
+
+def _address_list(value: Sequence[str], most: int, parameter: str) -> list[str]:
+    """The addresses of a POST body: 1 to ``most``."""
+    items = [value] if isinstance(value, str) else list(value)
+    if not items:
+        raise BadRequestError(
+            f"{parameter} must not be empty", code="missing_parameter", parameter=parameter
+        )
+    if len(items) > most:
+        raise BadRequestError(
+            f"At most {most} {parameter} per request, received {len(items)}",
+            code="invalid_parameter",
+            parameter=parameter,
+        )
+    return items
 
 
 def _one_of(value: str | None, allowed: Sequence[str], parameter: str) -> None:
@@ -362,6 +415,16 @@ class WalletsResource(_Resource):
             body["fields"] = list(fields)
         return self._c._post("/wallets/batch", body)
 
+    def classify(self, *, blockchain: SniperChain, addresses: Sequence[str]) -> Any:
+        """POST /v1/wallets/classify — is each wallet a sniper, KOL, smart money or deployer?
+
+        1 to 100 addresses. Chains: solana, bnb, base, eth, rh. ``observed`` is False for
+        wallets never seen as a sniper on that chain.
+        """
+        _validate_sniper_chain(blockchain)
+        wallets = _address_list(addresses, CLASSIFY_MAX_ADDRESSES, "addresses")
+        return self._c._post("/wallets/classify", {"blockchain": blockchain, "addresses": wallets})
+
 
 class TokensResource(_Resource):
     def transactions(
@@ -508,6 +571,94 @@ class TokensResource(_Resource):
                 "limit": limit,
             },
         )
+
+    def snipers(
+        self,
+        *,
+        blockchain: SniperChain,
+        mint: str,
+        status: SniperStatus | None = None,
+        class_: SniperClass | None = None,
+        sort: TokenSnipersSort | None = None,
+        confirmed_only: bool | None = None,
+        include: Literal["trades"] | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/tokens/snipers — the snipers of one token, and all of them summed up.
+
+        ``status``: holding, bought_more, sold_partial, sold_all or unknown. ``class_``
+        (sent as ``class``): block_0, under_1s or under_3s. ``sort``: rank (default, the
+        order of the first buys), pnl, roi or hold. ``include="trades"`` adds every
+        trade. ``limit`` 1 to 100, server default 50. Chains: solana, bnb, base, eth, rh.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(status, SNIPER_STATUSES, "status")
+        _one_of(class_, SNIPER_CLASSES, "class")
+        _one_of(sort, TOKEN_SNIPERS_SORTS, "sort")
+        _one_of(include, ("trades",), "include")
+        return self._c._get(
+            "/tokens/snipers",
+            {
+                "blockchain": blockchain,
+                "mint": mint,
+                "status": status,
+                "class": class_,
+                "sort": sort,
+                "confirmed_only": confirmed_only,
+                "include": include,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+    def first_buyers(
+        self,
+        *,
+        blockchain: SniperChain,
+        mint: str,
+        role: FirstBuyerRole | None = None,
+        status: SniperStatus | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/tokens/first-buyers — the first 100 buyers of a token.
+
+        ``role``: deployer, sniper, same_block_group or early_buyer. ``limit`` 1 to 100,
+        server default 100. Chains: solana, bnb, base, eth, rh.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(role, FIRST_BUYER_ROLES, "role")
+        _one_of(status, SNIPER_STATUSES, "status")
+        return self._c._get(
+            "/tokens/first-buyers",
+            {"blockchain": blockchain, "mint": mint, "role": role, "status": status,
+             "limit": limit, "cursor": cursor},
+        )
+
+    def sniper_chart(
+        self, *, blockchain: SniperChain, mint: str, interval: SniperChartInterval | None = None
+    ) -> Any:
+        """GET /v1/tokens/snipers/chart — supply held and volume traded by the snipers over time.
+
+        ``interval``: 1s, 5s, 15s (default), 30s, 1m, 5m, 15m, 1h, 4h or 1d. At most 1000
+        points, the newest ones.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(interval, SNIPER_CHART_INTERVALS, "interval")
+        return self._c._get(
+            "/tokens/snipers/chart",
+            {"blockchain": blockchain, "mint": mint, "interval": interval},
+        )
+
+    def snipers_batch(self, *, blockchain: SniperChain, mints: Sequence[str]) -> Any:
+        """POST /v1/tokens/snipers/batch — the sniper summary of up to 50 tokens.
+
+        ``found`` is False for tokens that were not tracked since their launch.
+        """
+        _validate_sniper_chain(blockchain)
+        tokens = _address_list(mints, SNIPERS_BATCH_MAX_MINTS, "mints")
+        return self._c._post("/tokens/snipers/batch", {"blockchain": blockchain, "mints": tokens})
 
 
 class TransactionsResource(_Resource):
@@ -1098,10 +1249,252 @@ class DeployersResource(_Resource):
         """Every event over all pages. Same arguments as :meth:`feed`."""
         return self._iterate("feed", "events", max_pages, filters)
 
+    def snipers(
+        self,
+        *,
+        blockchain: SniperChain,
+        address: str,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/deployers/snipers — wallets that snipe this dev again and again.
+
+        ``address`` is the deployer wallet. ``limit`` 1 to 100, server default 50.
+        """
+        _validate_sniper_chain(blockchain)
+        return self._c._get(
+            "/deployers/snipers",
+            {"blockchain": blockchain, "address": address, "limit": limit, "cursor": cursor},
+        )
+
+
+class SnipersResource(_Resource):
+    """Snipers: wallets whose first buy of a token lands within 3 seconds of its first
+    trade (eth: in the launch block) for at least $1. Every later trade of the wallet in
+    that token is tracked too.
+
+    Chains: solana, bnb, base, eth, rh. Tracking started on 2026-12-29, so longer
+    periods only hold data since then (``coverage.tracking_since``). PnL is proceeds
+    minus invested of the tracked trades; None means not known. ``confirmed_sniper``:
+    at least 10 snipes at 10 different devs within 30 days.
+
+    Per token: ``client.tokens.snipers``, ``first_buyers``, ``sniper_chart`` and
+    ``snipers_batch``. Per dev: ``client.deployers.snipers``. Any wallet:
+    ``client.wallets.classify``. For events as they happen, subscribe to
+    ``stream="sniper"`` on the realtime client or use ``client.webhooks``.
+    ``iter_leaderboard``, ``iter_snipes`` and ``iter_activity`` walk every page.
+    """
+
+    def leaderboard(
+        self,
+        *,
+        blockchain: SniperChain,
+        period: SniperPeriod | None = None,
+        sort: SniperSort | None = None,
+        min_snipes: int | None = None,
+        min_win_rate: float | None = None,
+        min_pnl_usd: float | None = None,
+        min_volume_usd: float | None = None,
+        max_median_hold_seconds: float | None = None,
+        launchpad: str | None = None,
+        exclude_kol: bool | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/snipers/leaderboard — the best snipers of a chain.
+
+        ``period``: 1d, 7d, 30d (default) or all. ``sort``: realized_pnl (default),
+        net_pnl, roi, win_rate, snipes or volume. ``exclude_kol=True`` leaves out tracked
+        KOL wallets. ``limit`` 1 to 100, server default 50. Recalculated every few
+        minutes, see ``generated_at``.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(period, SNIPER_PERIODS, "period")
+        _one_of(sort, SNIPER_SORTS, "sort")
+        return self._c._get(
+            "/snipers/leaderboard",
+            {
+                "blockchain": blockchain,
+                "period": period,
+                "sort": sort,
+                "min_snipes": min_snipes,
+                "min_win_rate": min_win_rate,
+                "min_pnl_usd": min_pnl_usd,
+                "min_volume_usd": min_volume_usd,
+                "max_median_hold_seconds": max_median_hold_seconds,
+                "launchpad": launchpad,
+                "exclude_kol": exclude_kol,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+    def iter_leaderboard(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every ranked sniper over all pages. Same arguments as :meth:`leaderboard`."""
+        return self._iterate("leaderboard", "leaderboard", max_pages, filters)
+
+    def profile(
+        self, *, blockchain: SniperChain, address: str, period: SniperPeriod | None = None
+    ) -> Any:
+        """GET /v1/snipers/profile — speed, holding time, size, results and origin of a sniper.
+
+        ``period``: 1d, 7d, 30d (default) or all. A wallet that was never seen as a
+        sniper on the chain raises ``NotFoundError`` (``sniper_not_found``).
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(period, SNIPER_PERIODS, "period")
+        return self._c._get(
+            "/snipers/profile", {"blockchain": blockchain, "address": address, "period": period}
+        )
+
+    def snipes(
+        self,
+        *,
+        blockchain: SniperChain,
+        address: str,
+        period: SniperPeriod | None = None,
+        status: SniperStatus | None = None,
+        class_: SniperClass | None = None,
+        launchpad: str | None = None,
+        deployer: str | None = None,
+        min_invested_usd: float | None = None,
+        sort: SnipesSort | None = None,
+        include: Literal["trades"] | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/snipers/snipes — every token the wallet sniped, with entry, totals,
+        holding and PnL.
+
+        ``period`` default all. ``status``: holding, bought_more, sold_partial, sold_all
+        or unknown. ``class_``: block_0, under_1s or under_3s; it is sent as ``class``,
+        which is a reserved word in Python. ``deployer`` keeps the tokens of one dev.
+        ``sort``: time (default, newest first), pnl, roi or hold. ``include="trades"``
+        adds every trade. ``limit`` 1 to 100, server default 50.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(period, SNIPER_PERIODS, "period")
+        _one_of(status, SNIPER_STATUSES, "status")
+        _one_of(class_, SNIPER_CLASSES, "class")
+        _one_of(sort, SNIPES_SORTS, "sort")
+        _one_of(include, ("trades",), "include")
+        return self._c._get(
+            "/snipers/snipes",
+            {
+                "blockchain": blockchain,
+                "address": address,
+                "period": period,
+                "status": status,
+                "class": class_,
+                "launchpad": launchpad,
+                "deployer": deployer,
+                "min_invested_usd": min_invested_usd,
+                "sort": sort,
+                "include": include,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+    def iter_snipes(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every snipe over all pages. Same arguments as :meth:`snipes`."""
+        return self._iterate("snipes", "snipes", max_pages, filters)
+
+    def activity(
+        self,
+        *,
+        blockchain: SniperChain,
+        address: str | None = None,
+        mint: str | None = None,
+        deployer: str | None = None,
+        type: SniperActivityType | None = None,
+        min_value_usd: float | None = None,
+        since: str | int | None = None,
+        until: str | int | None = None,
+        confirmed_only: bool | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/snipers/activity — buys and sells of snipers, newest first.
+
+        All snipers of the chain, or one wallet (``address``), one token (``mint``) or
+        the tokens of one dev (``deployer``). ``type``: buy, sell, snipe, sniper_buy,
+        sniper_sell or sniper_exit. ``since`` and ``until`` take an ISO 8601 date or time
+        (UTC) or Unix milliseconds. ``limit`` 1 to 100, server default 50.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(type, SNIPER_ACTIVITY_TYPES, "type")
+        return self._c._get(
+            "/snipers/activity",
+            {
+                "blockchain": blockchain,
+                "address": address,
+                "mint": mint,
+                "deployer": deployer,
+                "type": type,
+                "min_value_usd": min_value_usd,
+                "since": since,
+                "until": until,
+                "confirmed_only": confirmed_only,
+                "limit": limit,
+                "cursor": cursor,
+            },
+        )
+
+    def iter_activity(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every event over all pages. Same arguments as :meth:`activity`."""
+        return self._iterate("activity", "events", max_pages, filters)
+
+    def calendar(
+        self,
+        *,
+        blockchain: SniperChain,
+        address: str,
+        from_: str | None = None,
+        to: str | None = None,
+    ) -> Any:
+        """GET /v1/snipers/calendar — results of one wallet day by day (UTC).
+
+        ``from_`` and ``to`` are days like "2026-12-29"; default the last 30 days.
+        ``from_`` is sent as ``from``, which is a reserved word in Python.
+        """
+        _validate_sniper_chain(blockchain)
+        return self._c._get(
+            "/snipers/calendar",
+            {"blockchain": blockchain, "address": address, "from": from_, "to": to},
+        )
+
+    def linked(
+        self,
+        *,
+        blockchain: SniperChain,
+        address: str,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/snipers/linked — snipers that probably belong together.
+
+        ``link_reasons``: same_private_funder or buys_together. A strong hint, not proof
+        of the same person. ``limit`` 1 to 100, server default 50.
+        """
+        _validate_sniper_chain(blockchain)
+        return self._c._get(
+            "/snipers/linked",
+            {"blockchain": blockchain, "address": address, "limit": limit, "cursor": cursor},
+        )
+
+    def stats(self, *, blockchain: SniperChain, period: SniperPeriod | None = None) -> Any:
+        """GET /v1/snipers/stats — how many launches of a chain get sniped, and how the
+        snipers do. ``period``: 1d (default), 7d, 30d or all.
+        """
+        _validate_sniper_chain(blockchain)
+        _one_of(period, SNIPER_PERIODS, "period")
+        return self._c._get("/snipers/stats", {"blockchain": blockchain, "period": period})
+
 
 class WebhooksResource(_Resource):
-    """Deployer webhooks: a signed HTTPS call for launches, migrations, almost bonded
-    tokens and rugs.
+    """Webhooks: a signed HTTPS call. Type deployer (default) for launches, migrations,
+    almost bonded tokens and rugs, type sniper for the trades of one sniper wallet.
 
     Managing webhooks is free, each delivered event costs 1 credit. An account can have
     10 webhooks. The public demo and pay per call cannot use them. Check incoming calls
@@ -1115,10 +1508,24 @@ class WebhooksResource(_Resource):
         return f"/webhooks/{quote(id, safe='')}{action}"
 
     @staticmethod
-    def _body(fields: Mapping[str, Any]) -> dict[str, Any]:
-        """The JSON body: checked, with lists as lists and without None."""
+    def _body(fields: Mapping[str, Any], kind: str | None = None) -> dict[str, Any]:
+        """The JSON body: checked, with lists as lists and without None.
+
+        ``kind`` is only known on create. An update may carry the events of either type.
+        """
         body = {key: value for key, value in fields.items() if value is not None}
-        for name, allowed in (("events", WEBHOOK_EVENTS), ("chains", DEPLOYER_CHAINS)):
+        foreign = {"sniper": ("min_tier", "deployers"), "deployer": ("address",)}.get(kind or "", ())
+        for name in foreign:
+            if name in body:
+                raise BadRequestError(
+                    f"{name} is not used by {kind} webhooks", code="invalid_parameter", parameter=name
+                )
+        events: tuple[str, ...] = (
+            SNIPER_EVENTS if kind == "sniper"
+            else WEBHOOK_EVENTS if kind == "deployer"
+            else (*WEBHOOK_EVENTS, *SNIPER_EVENTS)
+        )
+        for name, allowed in (("events", events), ("chains", DEPLOYER_CHAINS)):
             if name in body:
                 joined = _choices(body[name], ("all", *allowed), name)
                 if joined is None:
@@ -1145,7 +1552,12 @@ class WebhooksResource(_Resource):
         self,
         *,
         url: str,
-        events: WebhookEvent | Literal["all"] | Sequence[WebhookEvent] | None = None,
+        type: WebhookType | None = None,
+        address: str | None = None,
+        events: (
+            WebhookEvent | SniperEvent | Literal["all"]
+            | Sequence[WebhookEvent] | Sequence[SniperEvent] | None
+        ) = None,
         chains: DeployerChain | Literal["all"] | Sequence[DeployerChain] | None = None,
         min_tier: DeployerMinTier | None = None,
         deployers: Sequence[str] | None = None,
@@ -1159,15 +1571,26 @@ class WebhooksResource(_Resource):
         solana (server default), bnb, base, eth, rh, or "all". ``deployers`` limits it
         to up to 500 wallets.
 
+        ``type="sniper"`` follows exactly one sniper wallet, given as ``address``. Its
+        ``events``: snipe, sniper_buy, sniper_sell, sniper_exit (server default all four).
+        ``chains`` default to solana for a Solana address and to bnb, base, eth and rh for
+        a 0x address. ``min_tier`` and ``deployers`` are not used. The type cannot be
+        changed later. For many wallets use the sniper stream.
+
         Not retried after a network or server error, because that could create a second
         webhook. Check :meth:`list` before you try again.
         """
         if not url:
             raise BadRequestError("url must not be empty", code="missing_parameter", parameter="url")
+        _one_of(type, WEBHOOK_TYPES, "type")
+        if type == "sniper" and not address:
+            raise BadRequestError(
+                "address must not be empty", code="missing_parameter", parameter="address"
+            )
         return self._c._write("POST", "/webhooks", self._body({
-            "url": url, "events": events, "chains": chains, "min_tier": min_tier,
-            "deployers": deployers, "label": label,
-        }))
+            "type": type, "url": url, "address": address, "events": events, "chains": chains,
+            "min_tier": min_tier, "deployers": deployers, "label": label,
+        }, type or "deployer"))
 
     def list(self) -> Any:
         """GET /v1/webhooks — your webhooks with status and counters, without secrets."""
@@ -1182,7 +1605,11 @@ class WebhooksResource(_Resource):
         id: str,
         *,
         url: str | None = None,
-        events: WebhookEvent | Literal["all"] | Sequence[WebhookEvent] | None = None,
+        address: str | None = None,
+        events: (
+            WebhookEvent | SniperEvent | Literal["all"]
+            | Sequence[WebhookEvent] | Sequence[SniperEvent] | None
+        ) = None,
         chains: DeployerChain | Literal["all"] | Sequence[DeployerChain] | None = None,
         min_tier: DeployerMinTier | None = None,
         deployers: Sequence[str] | None = None,
@@ -1193,10 +1620,10 @@ class WebhooksResource(_Resource):
 
         ``status="paused"`` stops it, ``status="active"`` starts it again, also after it
         was switched off because of failed deliveries. ``deployers=[]`` removes the
-        wallet filter.
+        wallet filter. ``address`` lets a sniper webhook follow another wallet.
         """
         body = self._body({
-            "url": url, "events": events, "chains": chains, "min_tier": min_tier,
+            "url": url, "address": address, "events": events, "chains": chains, "min_tier": min_tier,
             "deployers": deployers, "label": label, "status": status,
         })
         if not body:
@@ -1272,6 +1699,7 @@ class _BaseClient:
         self.bundle = BundleResource(self)
         self.calls = CallsResource(self)
         self.deployers = DeployersResource(self)
+        self.snipers = SnipersResource(self)
         self.webhooks = WebhooksResource(self)
 
     @property

@@ -90,6 +90,21 @@ WebhookEvent = Literal["launch", "migration", "almost_bonded", "rug"]
 WebhookStatus = Literal["active", "paused"]
 StreamMode = Literal["full", "events"]
 
+SniperChain = Literal["solana", "bnb", "base", "eth", "rh"]
+SniperPeriod = Literal["1d", "7d", "30d", "all"]
+SniperClass = Literal["block_0", "under_1s", "under_3s"]
+SniperStatus = Literal["holding", "bought_more", "sold_partial", "sold_all", "unknown"]
+SniperEvent = Literal["snipe", "sniper_buy", "sniper_sell", "sniper_exit"]
+SniperActivityType = Literal[
+    "buy", "sell", "snipe", "sniper_buy", "sniper_sell", "sniper_exit"
+]
+SniperSort = Literal["realized_pnl", "net_pnl", "roi", "win_rate", "snipes", "volume"]
+SnipesSort = Literal["time", "pnl", "roi", "hold"]
+TokenSnipersSort = Literal["rank", "pnl", "roi", "hold"]
+FirstBuyerRole = Literal["deployer", "sniper", "same_block_group", "early_buyer"]
+SniperChartInterval = Literal["1s", "5s", "15s", "30s", "1m", "5m", "15m", "1h", "4h", "1d"]
+WebhookType = Literal["deployer", "sniper"]
+
 #: Chains with token deployer tracking. Elysium has none.
 DEPLOYER_CHAINS: tuple[DeployerChain, ...] = ("solana", "bnb", "base", "eth", "rh")
 #: Best first, then two tiers outside the ranking: "unrated" has no launches on a
@@ -136,9 +151,41 @@ ALMOST_BONDED_CHAINS: tuple[AlmostBondedChain, ...] = ("solana", "bnb", "rh")
 ALMOST_BONDED_SORTS: tuple[AlmostBondedSort, ...] = ("progress", "velocity", "eta", "newest")
 
 WEBHOOK_EVENTS: tuple[WebhookEvent, ...] = ("launch", "migration", "almost_bonded", "rug")
+#: deployer: launches, bonds and rugs. sniper: every trade of one sniper wallet.
+WEBHOOK_TYPES: tuple[WebhookType, ...] = ("deployer", "sniper")
 WEBHOOK_STATUSES: tuple[WebhookStatus, ...] = ("active", "paused")
 #: Most deployer wallets one webhook can watch.
 WEBHOOK_MAX_DEPLOYERS = 500
+
+#: Chains with sniper tracking. Elysium has none.
+SNIPER_CHAINS: tuple[SniperChain, ...] = ("solana", "bnb", "base", "eth", "rh")
+SNIPER_PERIODS: tuple[SniperPeriod, ...] = ("1d", "7d", "30d", "all")
+#: block_0: in the same block as the first trade of the token.
+SNIPER_CLASSES: tuple[SniperClass, ...] = ("block_0", "under_1s", "under_3s")
+SNIPER_STATUSES: tuple[SniperStatus, ...] = (
+    "holding", "bought_more", "sold_partial", "sold_all", "unknown",
+)
+#: snipe: first buy. sniper_buy: buys again. sniper_sell: sells a part. sniper_exit: sold all.
+SNIPER_EVENTS: tuple[SniperEvent, ...] = ("snipe", "sniper_buy", "sniper_sell", "sniper_exit")
+#: buy is snipe and sniper_buy, sell is sniper_sell and sniper_exit.
+SNIPER_ACTIVITY_TYPES: tuple[SniperActivityType, ...] = ("buy", "sell", *SNIPER_EVENTS)
+SNIPER_SORTS: tuple[SniperSort, ...] = (
+    "realized_pnl", "net_pnl", "roi", "win_rate", "snipes", "volume",
+)
+SNIPES_SORTS: tuple[SnipesSort, ...] = ("time", "pnl", "roi", "hold")
+TOKEN_SNIPERS_SORTS: tuple[TokenSnipersSort, ...] = ("rank", "pnl", "roi", "hold")
+FIRST_BUYER_ROLES: tuple[FirstBuyerRole, ...] = (
+    "deployer", "sniper", "same_block_group", "early_buyer",
+)
+SNIPER_CHART_INTERVALS: tuple[SniperChartInterval, ...] = (
+    "1s", "5s", "15s", "30s", "1m", "5m", "15m", "1h", "4h", "1d",
+)
+#: Most tokens in one tokens.snipers_batch call.
+SNIPERS_BATCH_MAX_MINTS = 50
+#: Most wallets in one wallets.classify call.
+CLASSIFY_MAX_ADDRESSES = 100
+#: Most entries of wallets, mints and deployers in one sniper stream subscription.
+SNIPER_STREAM_MAX_LIST = 500
 
 #: Modes of the holder and bundle streams.
 STREAM_MODES: tuple[StreamMode, ...] = ("full", "events")

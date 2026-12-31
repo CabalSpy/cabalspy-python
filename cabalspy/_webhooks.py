@@ -1,4 +1,4 @@
-"""Signature check for deployer webhooks.
+"""Signature check for webhooks.
 
 X-CabalSpy-Event      the event name
 X-CabalSpy-Delivery   the event id, the same on every retry (use it to skip duplicates)
@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 from ._errors import WebhookVerificationError
 
 if TYPE_CHECKING:
-    from ._types import DeployerWebhookEvent
+    from ._types import DeployerWebhookEvent, SniperWebhookEvent
 
 __all__ = ["verify_webhook_signature"]
 
@@ -38,8 +38,8 @@ def verify_webhook_signature(
     secret: str,
     *,
     tolerance: int = 300,
-) -> "DeployerWebhookEvent":
-    """Checks a deployer webhook and returns the parsed event.
+) -> "DeployerWebhookEvent | SniperWebhookEvent":
+    """Checks a deployer or sniper webhook and returns the parsed event.
 
     ``payload`` must be the raw request body, exactly as received: parsing and
     re-encoding the JSON changes the bytes. ``headers`` is the header object of your
@@ -81,4 +81,4 @@ def verify_webhook_signature(
         raise WebhookVerificationError("The webhook body is not valid JSON", code="invalid_payload") from exc
     if not isinstance(event, dict):
         raise WebhookVerificationError("The webhook body is not a JSON object", code="invalid_payload")
-    return cast("DeployerWebhookEvent", event)
+    return cast("DeployerWebhookEvent | SniperWebhookEvent", event)

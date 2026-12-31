@@ -24,6 +24,9 @@ use :func:`is_tx_position_update`.
 The deployer stream sends ``launch`` and ``migration``, and ``dev_buy`` and
 ``dev_sell`` when you ask for them. Every message of that stream is also emitted as
 ``deployer``, so one handler can take them all.
+
+The sniper stream sends ``snipe``, ``sniper_buy``, ``sniper_sell`` and ``sniper_exit``.
+Every message of that stream is also emitted as ``sniper``.
 """
 
 from __future__ import annotations
@@ -49,6 +52,9 @@ from ._constants import (
     DEPLOYER_STREAM_EVENTS,
     DEPLOYER_STREAM_MAX_MINTS,
     DEPLOYER_STREAM_MAX_WALLETS,
+    SNIPER_CHAINS,
+    SNIPER_EVENTS,
+    SNIPER_STREAM_MAX_LIST,
     STREAM_MODES,
     WALLET_TYPES_BY_CHAIN,
     wallet_type_is_valid,
@@ -70,6 +76,10 @@ GATEWAY_EVENTS = (
     "migration",
     "dev_buy",
     "dev_sell",
+    "snipe",
+    "sniper_buy",
+    "sniper_sell",
+    "sniper_exit",
 )
 
 
@@ -88,6 +98,12 @@ def is_deployer_event(message: dict[str, Any]) -> bool:
     """True for any event of the deployer stream: launch, migration, dev_buy, dev_sell."""
     channel = message.get("channel")
     return isinstance(channel, str) and channel.startswith("deployer.")
+
+
+def is_sniper_event(message: dict[str, Any]) -> bool:
+    """True for any event of the sniper stream: snipe, sniper_buy, sniper_sell, sniper_exit."""
+    channel = message.get("channel")
+    return isinstance(channel, str) and channel.startswith("sniper.")
 
 
 def _validate_mode(sub: dict[str, Any]) -> None:
@@ -123,6 +139,48 @@ def _validate_addresses(sub: dict[str, Any], name: str, what: str, most: int) ->
         )
 
 
+def _validate_sniper(sub: dict[str, Any]) -> None:
+    """Chain and filters of the sniper stream."""
+    chain = sub.get("blockchain", "*")
+    if chain != "*" and chain not in SNIPER_CHAINS:
+        raise BadRequestError(
+            f"Unknown blockchain {chain!r}",
+            code="invalid_parameter",
+            parameter="blockchain",
+            allowed=[*SNIPER_CHAINS, "*"],
+        )
+    events = sub.get("events")
+    bad = [events] if isinstance(events, str) else [e for e in events or [] if e not in SNIPER_EVENTS]
+    if bad:
+        raise BadRequestError(
+            f"Unknown event {bad[0]!r}. events must be a list, for example ['sniper_exit']",
+            code="invalid_parameter",
+            parameter="events",
+            allowed=list(SNIPER_EVENTS),
+        )
+    for name, what in (
+        ("wallets", "wallet addresses"), ("mints", "token addresses"), ("deployers", "wallet addresses"),
+    ):
+        _validate_addresses(sub, name, what, SNIPER_STREAM_MAX_LIST)
+        # The gateway reads an empty list as "no filter", which would send (and charge) every event.
+        if sub.get(name) is not None and len(sub[name]) == 0:
+            raise BadRequestError(
+                f"{name} must not be empty. Leave it out for all {name}",
+                code="invalid_parameter",
+                parameter=name,
+            )
+    for name, most in (
+        ("min_value_usd", float("inf")), ("max_entry_seconds", float("inf")), ("min_win_rate", 100),
+    ):
+        value = sub.get(name)
+        if value is not None and not 0 <= value <= most:
+            raise BadRequestError(
+                f"{name} must be {'between 0 and 100' if most == 100 else '0 or higher'}",
+                code="invalid_parameter",
+                parameter=name,
+            )
+
+
 def _validate_subscription(sub: dict[str, Any]) -> None:
     stream = sub.get("stream")
 
@@ -155,6 +213,10 @@ def _validate_subscription(sub: dict[str, Any]) -> None:
                 parameter="tiers",
                 allowed=list(CALL_TIERS),
             )
+        return
+
+    if stream == "sniper":
+        _validate_sniper(sub)
         return
 
     if stream == "deployer":
@@ -364,6 +426,8 @@ class CabalSpyRealtime:
             await self._emit(event, message)
             if is_deployer_event(message):
                 await self._emit("deployer", message)
+            if is_sniper_event(message):
+                await self._emit("sniper", message)
             return
         kind = message.get("type")
         if kind in ("subscribed", "unsubscribed", "connected") or (
@@ -442,6 +506,9 @@ class CabalSpyRealtime:
         mints: Sequence[str] | None = None,
         min_value_usd: float | None = None,
         include_instant: bool | None = None,
+        wallets: Sequence[str] | None = None,
+        confirmed_only: bool | None = None,
+        max_entry_seconds: float | None = None,
         **extra: Any,
     ) -> None:
         """Subscribes to a stream. Re-sent automatically after a reconnect.
@@ -461,6 +528,11 @@ class CabalSpyRealtime:
                    events=["launch", "migration", "dev_buy", "dev_sell"],
                    min_tier="good", deployers=[...] and mints=[...] (up to 500 each),
                    min_value_usd (dev trades only), include_instant
+          sniper   blockchain (solana, bnb, base, eth, rh or "*", default "*"),
+                   events=["snipe", "sniper_buy", "sniper_sell", "sniper_exit"]
+                   (default all four), wallets=[...], mints=[...] and deployers=[...]
+                   (up to 500 each), confirmed_only, min_value_usd, max_entry_seconds,
+                   min_win_rate (0 to 100)
 
         ``mode`` decides how much the holder and bundle streams send, and so how many
         credits they use: "full" (server default) also sends an update when the market
@@ -471,6 +543,9 @@ class CabalSpyRealtime:
         ``events``. ``include_instant=False`` leaves out tokens that bonded within 60
         seconds of launch. It keeps one subscription per chain: subscribing again to the
         same chain replaces its filters.
+
+        The sniper stream does the same. Without filters it sends every event of every
+        sniper, on solana about 15 to 20 per second at 1 credit each, so set a filter.
         """
         given = {
             "stream": stream, "blockchain": blockchain, "type": type, "token": token,
@@ -481,15 +556,17 @@ class CabalSpyRealtime:
             "max_token_age": max_token_age, "tiers": tiers, "events": events,
             "min_tier": min_tier, "deployers": deployers, "mints": mints,
             "min_value_usd": min_value_usd, "include_instant": include_instant,
+            "wallets": wallets, "confirmed_only": confirmed_only,
+            "max_entry_seconds": max_entry_seconds,
         }
         sub = {**{k: v for k, v in given.items() if v is not None}, **extra}
         _validate_subscription(sub)
         if sub.get("stream") == "bundle":
             sub = {**sub, "blockchain": "solana"}
-        elif sub.get("stream") in ("call", "deployer"):
+        elif sub.get("stream") in ("call", "deployer", "sniper"):
             sub = {**sub, "blockchain": sub.get("blockchain", "*")}
-        if sub.get("stream") == "deployer":
-            for field in ("events", "deployers", "mints"):
+        if sub.get("stream") in ("deployer", "sniper"):
+            for field in ("events", "wallets", "deployers", "mints"):
                 if sub.get(field) is not None:
                     sub[field] = list(sub[field])
         self._subs[self._key(sub)] = sub
@@ -511,7 +588,7 @@ class CabalSpyRealtime:
         await self._send({"op": "unsubscribe", "channel": channel})
 
     async def unsubscribe(self, **sub: Any) -> None:
-        if sub.get("stream") in ("call", "deployer"):
+        if sub.get("stream") in ("call", "deployer", "sniper"):
             sub = {**sub, "blockchain": sub.get("blockchain", "*")}
         self._subs.pop(self._key(sub), None)
         # The same subscription may have been made with subscribe_channel().
@@ -529,7 +606,7 @@ class CabalSpyRealtime:
         """Asks the server for its subscription list. The reply arrives as "ack".
 
         Without a stream the server lists the tx, count and balance channels.
-        Pass a stream ("deployer", "signal", "bundle", "holder", "call",
+        Pass a stream ("deployer", "sniper", "signal", "bundle", "holder", "call",
         "marketcap") to list that stream's subscriptions with their filters;
         the reply type is then e.g. "deployer_subscriptions".
         """

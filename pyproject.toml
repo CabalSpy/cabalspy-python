@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cabalspy"
-version = "0.8.0"
-description = "KOL, smart money and token deployer API: 6,000+ labeled wallets on 6 chains and 380,000+ token deployers on 5. Realtime KOL trades, PnL, copy-trading signals, curated calls, bundle detection, deployer tiers, rugs, almost bonded tokens and webhooks for Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium."
+version = "0.9.0"
+description = "KOL, smart money and token deployer API: 6,000+ labeled wallets on 6 chains and 380,000+ token deployers on 5. Realtime KOL trades, PnL, copy-trading signals, curated calls, bundle detection, deployer tiers, rugs, almost bonded tokens, sniper wallets and webhooks for Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
@@ -16,6 +16,7 @@ keywords = [
   "onchain-data", "onchain-analytics", "pnl", "token-api", "data-api",
   "memecoin", "pumpfun", "dex", "bundle-detection", "websocket", "realtime",
   "token-deployer", "deployer-tracker", "dev-wallet", "token-launches", "bond-rate", "rug-check", "webhooks",
+  "sniper", "sniper-api", "sniper-wallets",
   "solana", "base", "bnb", "bsc", "ethereum", "robinhood-chain", "elysium", "sdk",
   "x402", "pay-per-call", "agent-payments",
 ]

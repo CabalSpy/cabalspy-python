@@ -1,4 +1,4 @@
-# CabalSpy Python SDK — KOL, smart money and token deployer tracking API
+# CabalSpy Python SDK — KOL, smart money, token deployer and sniper tracking API
 
 Official Python client for the **CabalSpy API**: a realtime multichain data layer for 6,000+ labeled wallets, covering **Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium**.
 
@@ -8,7 +8,9 @@ Check the token deployer behind a launch: 380,000+ deployer wallets and 2.7M+ tr
 
 For each token you also get its **snipers** and **insiders**: how many there are and how much of the supply they hold (supply share on 5 chains, insider count on 6).
 
-REST, eight WebSocket streams and webhooks, sync and async.
+Follow the snipers that buy a token within 3 seconds of its first trade: their speed, PnL, holdings and every exit.
+
+REST, nine WebSocket streams and webhooks, sync and async.
 
 ```bash
 pip install cabalspy
@@ -141,6 +143,53 @@ await rt.subscribe(stream="deployer", blockchain="bnb", deployers=["0xfdca..."])
 
 `dev_buy` and `dev_sell` are only sent when you list them in `events`. `mints=[...]` keeps up to 500 tokens, `min_value_usd` leaves out small dev trades. Omit `blockchain` for every chain (`deployer.*`). One subscription per chain: subscribing again replaces its filters. `include_instant=False` leaves out tokens that bonded within 60 seconds of launch.
 
+## Snipers
+
+A sniper is a wallet whose first buy of a token lands within 3 seconds of the token's first trade (on Ethereum: in the launch block) and is worth at least $1. Every later trade of the wallet in that token is tracked too. Chains: `solana`, `bnb`, `base`, `eth`, `rh`. Tracking started on 2026-12-29, so longer periods only hold data since then.
+
+```python
+# The best snipers this week, without KOL wallets
+board = client.snipers.leaderboard(blockchain="solana", period="7d", min_snipes=20, exclude_kol=True)
+wallet = board["leaderboard"][0]["wallet"]
+
+# How does one of them work, and what is it still holding?
+profile = client.snipers.profile(blockchain="solana", address=wallet)
+print(profile["speed"]["median_entry_seconds"], profile["holding"]["median_hold_seconds"])
+open_snipes = client.snipers.snipes(blockchain="solana", address=wallet, status="holding")
+days = client.snipers.calendar(blockchain="solana", address=wallet)
+linked = client.snipers.linked(blockchain="solana", address=wallet)
+
+# Who sniped this token, and how much do they still hold?
+token = client.tokens.snipers(blockchain="solana", mint="TOKEN_MINT", include="trades")
+print(token["summary"]["snipers_total"], "snipers hold", token["summary"]["held_supply_pct"], "%")
+buyers = client.tokens.first_buyers(blockchain="solana", mint="TOKEN_MINT", role="same_block_group")
+chart = client.tokens.sniper_chart(blockchain="solana", mint="TOKEN_MINT", interval="1m")
+
+# Many tokens or wallets at once, and the wallets that follow one dev
+summaries = client.tokens.snipers_batch(blockchain="solana", mints=["MINT_1", "MINT_2"])
+kinds = client.wallets.classify(blockchain="solana", addresses=["WALLET_1", "WALLET_2"])
+fans = client.deployers.snipers(blockchain="solana", address="DEV_WALLET")
+
+# Every exit above $100 since a date, over all pages
+for event in client.snipers.iter_activity(blockchain="solana", type="sniper_exit", min_value_usd=100, since="2026-12-31"):
+    print(event["wallet"], event["token"]["token_symbol"], event["realized_usd"])
+```
+
+`confirmed_sniper` means at least 10 snipes at 10 different devs within 30 days. PnL is proceeds minus invested of the tracked trades; `None` means not known.
+
+### Sniper stream
+
+```python
+@rt.on("sniper")  # every event; or "snipe", "sniper_buy", "sniper_sell", "sniper_exit"
+def on_sniper(msg):
+    print(msg["event"], msg["data"]["wallet"], msg["data"]["token"]["token_symbol"])
+
+await rt.subscribe(stream="sniper", blockchain="solana", events=["sniper_exit"], confirmed_only=True, min_value_usd=100)
+await rt.subscribe(stream="sniper", blockchain="bnb", wallets=["0xabc..."])  # a watch list, up to 500
+```
+
+More filters: `mints`, `deployers` (up to 500 each), `max_entry_seconds` and `min_win_rate`. Each delivered event costs 1 credit. Without filters Solana sends about 15 to 20 events per second, so use filters. One subscription per chain: subscribing again replaces its filters.
+
 ## Webhooks
 
 Get a signed HTTPS call when a dev launches a token (`launch`), a token bonds (`migration`), gets close to its bond (`almost_bonded`) or rugs (`rug`). Each delivered event costs 1 credit. Managing webhooks is free, and an account can have 10.
@@ -153,6 +202,14 @@ hook = client.webhooks.create(
     min_tier="good",
 )
 secret = hook["secret"]  # shown only here, so store it
+
+# Or follow the trades of one sniper wallet. The type cannot be changed later.
+client.webhooks.create(
+    type="sniper",
+    url="https://yourapp.com/hooks/cabalspy",
+    address="SNIPER_WALLET",
+    events=["snipe", "sniper_exit"],  # default: all four
+)
 
 client.webhooks.test(hook["id"])                      # send a real event, marked "test": true
 client.webhooks.update(hook["id"], status="paused")   # or "active", or any field from create
@@ -299,7 +356,7 @@ client.wallets.leaderboard(blockchain="eth", type="smart", period="7d")
 
 ### KOL and smart money tracking API for Elysium
 
-Elysium, the Hyperliquid L2, carries `kol` and `smart` wallets, denominated in HYPE. Calls and deployer data do not cover it.
+Elysium, the Hyperliquid L2, carries `kol` and `smart` wallets, denominated in HYPE. Calls, deployer and sniper data do not cover it.
 
 ```python
 client.wallets.leaderboard(blockchain="elysium", type="kol", period="7d")
@@ -307,9 +364,9 @@ client.wallets.leaderboard(blockchain="elysium", type="kol", period="7d")
 
 ## Endpoints
 
-**Wallets** — `list`, `history`, `lookup`, `leaderboard`, `tracker`, `holdings`, `pnl_calendar`, `connections`, `batch`
+**Wallets** — `list`, `history`, `lookup`, `leaderboard`, `tracker`, `holdings`, `pnl_calendar`, `connections`, `batch`, `classify`
 
-**Tokens** — `transactions`, `stats`, `holders`, `batch`, `deployer`, `almost_bonded` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
+**Tokens** — `transactions`, `stats`, `holders`, `batch`, `deployer`, `almost_bonded`, `snipers`, `first_buyers`, `sniper_chart`, `snipers_batch` (`transactions` takes `since` to poll for new trades only, free when nothing is new; `transactions` and `holders` take `cursor`)
 
 **Transactions** — `latest`, `timerange` (max 60 min), `count`, `volume` (max 24 h)
 
@@ -321,13 +378,15 @@ client.wallets.leaderboard(blockchain="elysium", type="kol", period="7d")
 
 **Calls** — `list` (chains `solana`, `bnb`, `eth`, `rh`; tiers `gamble`, `moderate`, `good`, `big`, `whale`), `stats` (periods `1d`, `7d`, `30d`, `90d`). Walk every call with `iter_calls`. `performance.status` is `"pending"` for about two days, until the call has been measured over 24 h. After that it also has `multiple_30s`, `multiple_1m`, `multiple_5m` and `multiple_1h`.
 
-**Deployers** — `profile`, `tokens` (status `all`, `migrated`, `bonding`, `unconfirmed`, `unknown`, `no_curve`, `no_launchpad`), `activity` (types `launch`, `migration`, `dev_buy`, `dev_sell`, `dev_transfer_in`, `dev_transfer_out`, `fee_claim`), `history` (rating day by day), `linked` (devs connected by funding), `best_tokens` (sort `ath`, `multiple`, `after_bond`), `stats` (periods `24h`, `7d`, `30d`, `all`), `leaderboard` (sort `tier`, `migrated`, `bond_rate`, `recent`; periods `7d`, `30d`, `90d`, `all`), `feed` (event `launch`, `migration`; `min_tier`, `launchpad`, `min_kols`, `min_ath_usd`, `from_`, `to`); plus `tokens.deployer` for the creator of a token. Chains `solana`, `bnb`, `base`, `eth`, `rh`; `tokens.almost_bonded` covers `solana`, `bnb`, `rh`.
+**Deployers** — `profile`, `tokens` (status `all`, `migrated`, `bonding`, `unconfirmed`, `unknown`, `no_curve`, `no_launchpad`), `activity` (types `launch`, `migration`, `dev_buy`, `dev_sell`, `dev_transfer_in`, `dev_transfer_out`, `fee_claim`), `history` (rating day by day), `linked` (devs connected by funding), `best_tokens` (sort `ath`, `multiple`, `after_bond`), `stats` (periods `24h`, `7d`, `30d`, `all`), `leaderboard` (sort `tier`, `migrated`, `bond_rate`, `recent`; periods `7d`, `30d`, `90d`, `all`), `feed` (event `launch`, `migration`; `min_tier`, `launchpad`, `min_kols`, `min_ath_usd`, `from_`, `to`), `snipers` (wallets that snipe a dev again and again); plus `tokens.deployer` for the creator of a token. Chains `solana`, `bnb`, `base`, `eth`, `rh`; `tokens.almost_bonded` covers `solana`, `bnb`, `rh`.
+
+**Snipers** — `leaderboard` (sort `realized_pnl`, `net_pnl`, `roi`, `win_rate`, `snipes`, `volume`), `profile`, `snipes` (status `holding`, `bought_more`, `sold_partial`, `sold_all`, `unknown`; `class_` `block_0`, `under_1s`, `under_3s`), `activity` (type `buy`, `sell`, `snipe`, `sniper_buy`, `sniper_sell`, `sniper_exit`), `calendar`, `linked`, `stats`. Periods `1d`, `7d`, `30d`, `all`. Chains `solana`, `bnb`, `base`, `eth`, `rh`.
 
 **Webhooks** — `create`, `list`, `get`, `update`, `delete`, `test`, `rotate_secret`; plus `verify_webhook_signature` for your receiver
 
 **System** — `health`, `meta`
 
-Batch endpoints take at most 100 addresses or mints. `wallets.list` and `wallets.leaderboard` return everything when `limit` is omitted.
+Batch endpoints take at most 100 addresses or mints, `tokens.snipers_batch` 50. `wallets.list` and `wallets.leaderboard` return everything when `limit` is omitted.
 
 Setting any gated filter on `signals.list` or `signals.history` (`kol`, `smart`, `kol_min_buy`, `kol_max_buy`, `kol_exit`, the same for `smart_`, `include_wallets`, `exclude_wallets`, `min_win_rate`, `min_token_age`, `max_token_age`) switches the server into gated mode, which applies an AND gate across wallet types.
 

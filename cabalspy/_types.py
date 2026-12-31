@@ -35,8 +35,17 @@ from ._constants import (
     DeployerStatsPeriod,
     DeployerStreamEvent,
     DeployerTier,
+    FirstBuyerRole,
+    SniperChain,
+    SniperChartInterval,
+    SniperClass,
+    SniperEvent,
+    SniperPeriod,
+    SniperSort,
+    SniperStatus,
     WalletType,
     WebhookEvent,
+    WebhookType,
 )
 
 # ── envelope ─────────────────────────────────────────────────────────────────
@@ -1261,21 +1270,546 @@ class DeployerStreamMessage(TypedDict, total=False):
     data: DeployerStreamData
 
 
+# ── snipers ──────────────────────────────────────────────────────────────────
+
+
+class SniperCoverage(TypedDict, total=False):
+    """Data starts at ``tracking_since``: longer periods only hold data since then."""
+
+    tracking_since: str | None
+
+
+class SniperWalletInfo(TypedDict, total=False):
+    """Where the wallet got its first money from. Only ``status`` is set while it is pending."""
+
+    status: Literal["pending", "ready", "not_found"]
+    funded_by: str | None
+    funded_by_name: str | None
+    funded_by_type: str | None
+    funded_by_deployer: bool | None
+    funded_at: str | None
+    funded_amount: float | None
+    funded_currency: str | None
+    wallet_age_days: int | None
+    platform: str | None
+    platform_source: str | None
+    checked_at: str | None
+
+
+#: The first buy. Written as a call because ``class`` is a reserved word in Python.
+SnipeEntry = TypedDict(
+    "SnipeEntry",
+    {
+        "class": "SniperClass | None",
+        "seconds_after_launch": "float | None",
+        "blocks_after_launch": "int | None",
+        "time_source": "str | None",
+        "buyer_rank": "int | None",
+        "block": "int | None",
+        "signature": "str | None",
+        "timestamp": "str | None",
+        "amount": "float | None",
+        "invested": "float | None",
+        "invested_usd": "float | None",
+        "price_usd": "float | None",
+        "market_cap_usd": "float | None",
+        "supply_pct": "float | None",
+    },
+    total=False,
+)
+
+
+class SnipeTotals(TypedDict, total=False):
+    buys: int
+    sells: int
+    amount_bought: float | None
+    amount_sold: float | None
+    sold_pct: float | None
+    invested: float | None
+    invested_usd: float | None
+    proceeds: float | None
+    proceeds_usd: float | None
+    avg_buy_price_usd: float | None
+    avg_sell_price_usd: float | None
+    net_flow_usd: float | None
+
+
+class SnipeHolding(TypedDict, total=False):
+    status: SniperStatus
+    balance: float | None
+    balance_source: str | None
+    held_by: str | None
+    supply_pct: float | None
+    value_usd: float | None
+    price_at: str | None
+
+
+class SnipePnl(TypedDict, total=False):
+    """Proceeds minus invested of the tracked trades. ``net_usd`` is realized minus fees."""
+
+    realized: float | None
+    realized_usd: float | None
+    unrealized_usd: float | None
+    total_usd: float | None
+    fees_usd: float | None
+    net_usd: float | None
+    roi_pct: float | None
+
+
+class SnipeTiming(TypedDict, total=False):
+    """``hold_seconds`` is None until everything is sold, ``holding_since_seconds`` after that."""
+
+    first_buy_at: str | None
+    last_buy_at: str | None
+    first_sell_at: str | None
+    last_sell_at: str | None
+    first_sell_after_seconds: float | None
+    hold_seconds: float | None
+    holding_since_seconds: float | None
+
+
+class SniperTrade(TypedDict, total=False):
+    """``value`` is in the currency of the chain. ``realized_usd`` is there on sells."""
+
+    type: Literal["buy", "sell"]
+    signature: str | None
+    block: int | None
+    timestamp: str
+    amount: float | None
+    value: float | None
+    value_usd: float | None
+    price_usd: float | None
+    fees_usd: float | None
+    seconds_after_launch: float | None
+    realized_usd: float | None
+
+
+class SnipedToken(TypedDict, total=False):
+    """``launchpad`` can be None, mostly on bnb and eth."""
+
+    mint: str
+    token_name: str | None
+    token_symbol: str | None
+    image_url: str | None
+    launchpad: str | None
+    launched_at: str | None
+    migrated: bool | None
+    rugged: bool | None
+    total_supply: float | None
+    market_cap_usd: float | None
+    ath_market_cap_usd: float | None
+
+
+class SniperTokenRef(TypedDict, total=False):
+    mint: str
+    token_symbol: str | None
+    launchpad: str | None
+
+
+class SnipedDeployer(TypedDict, total=False):
+    """``sniped_launches_of_this_dev`` is there on snipes, ``launches_total`` on
+    deployers.snipers instead of ``launches``."""
+
+    wallet: str | None
+    tier: DeployerTier | None
+    launches: int | None
+    launches_total: int
+    sniped_launches_of_this_dev: int
+
+
+class SnipeResult(TypedDict, total=False):
+    mint: str
+    token_symbol: str | None
+    realized_usd: float | None
+    roi_pct: float | None
+
+
+class SniperSummary(TypedDict, total=False):
+    """Numbers of one wallet within the period. ``first_seen_at``, ``open_positions``
+    and ``tracked_since`` are only there on the profile."""
+
+    confirmed_sniper: bool
+    snipes: int
+    distinct_deployers: int
+    trades: int
+    invested_usd: float | None
+    proceeds_usd: float | None
+    volume_usd: float | None
+    realized_pnl_usd: float | None
+    net_pnl_usd: float | None
+    unsold_value_usd: float | None
+    roi_pct: float | None
+    win_rate_pct: float | None
+    win_rate_incl_unsold_pct: float | None
+    avg_buy_usd: float | None
+    median_hold_seconds: float | None
+    median_entry_seconds: float | None
+    block_0_pct: float | None
+    top_snipes: list[SnipeResult]
+    labels: list[str]
+    funded_by_name: str | None
+    platform: str | None
+    last_active_at: str | None
+    first_seen_at: str | None
+    open_positions: int
+    tracked_since: str | None
+
+
+class SniperLeaderboardEntry(SniperSummary, total=False):
+    rank: int
+    wallet: str
+
+
+class SniperLeaderboardResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    period: SniperPeriod
+    sort: SniperSort
+    generated_at: str | None
+    coverage: SniperCoverage
+    leaderboard: list[SniperLeaderboardEntry]
+
+
+class SniperProfileResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    wallet: str
+    period: SniperPeriod
+    summary: SniperSummary
+    speed: dict[str, float | None]
+    holding: dict[str, float | None]
+    size: dict[str, float | None]
+    distribution: dict[str, dict[str, int]]
+    performance: dict[str, Any]
+    highlights: dict[str, dict[str, Any] | None]
+    behaviour: dict[str, Any]
+    identity: dict[str, Any]
+    wallet_info: SniperWalletInfo | None
+
+
+class Snipe(TypedDict, total=False):
+    """One token the wallet sniped. ``trades`` only with ``include="trades"``."""
+
+    token: SnipedToken
+    deployer: SnipedDeployer
+    entry: SnipeEntry
+    totals: SnipeTotals
+    holding: SnipeHolding
+    pnl: SnipePnl
+    timing: SnipeTiming
+    data_quality: str
+    trades: list[SniperTrade]
+
+
+class SnipesResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    wallet: str
+    snipes: list[Snipe]
+
+
+class SniperActivityEvent(SniperTrade, total=False):
+    """``sold_pct`` and ``hold_seconds`` are there on sells."""
+
+    event: SniperEvent
+    wallet: str
+    token: SniperTokenRef
+    market_cap_usd: float | None
+    dex: str | None
+    sold_pct: float | None
+    hold_seconds: float | None
+
+
+class SniperActivityResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    events: list[SniperActivityEvent]
+
+
+class SniperCalendarDay(TypedDict, total=False):
+    date: str
+    snipes: int
+    buys: int
+    sells: int
+    volume_usd: float | None
+    invested_usd: float | None
+    proceeds_usd: float | None
+    realized_pnl_usd: float | None
+    wins: int
+    losses: int
+    cumulative_pnl_usd: float | None
+
+
+class SniperCalendarResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    wallet: str
+    days: list[SniperCalendarDay]
+
+
+class LinkedSniper(TypedDict, total=False):
+    wallet: str
+    link_reasons: list[Literal["same_private_funder", "buys_together"]]
+    shared_tokens: int
+    same_block_tokens: int
+    similarity_pct: float | None
+    same_private_funder: bool
+    funded_by: str | None
+    funded_by_type: str | None
+    funder_wallets: int | None
+    funder_high_activity: bool | None
+    last_together_at: str | None
+
+
+class LinkedSnipersResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    wallet: str
+    linked_snipers: list[LinkedSniper]
+
+
+class SniperStatsResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    period: SniperPeriod
+    generated_at: str | None
+    coverage: SniperCoverage
+    launches: int
+    sniped_launches: int
+    sniped_pct: float | None
+    snipes: int
+    active_snipers: int
+    invested_usd: float | None
+    realized_pnl_usd: float | None
+    win_rate_pct: float | None
+    median_hold_seconds: float | None
+    by_launchpad: list[dict[str, Any]]
+    by_deployer_tier: list[dict[str, Any]]
+
+
+class TokenSniperSummary(TypedDict, total=False):
+    """All snipers of one token added up."""
+
+    snipers_total: int
+    confirmed_snipers: int
+    block_0: int
+    under_1s: int
+    under_3s: int
+    still_holding: int
+    bought_more: int
+    sold_partial: int
+    sold_all: int
+    initial_supply_pct: float | None
+    held_supply_pct: float | None
+    peak_supply_pct: float | None
+    peak_at: str | None
+    invested_usd: float | None
+    proceeds_usd: float | None
+    realized_pnl_usd: float | None
+    median_entry_seconds: float | None
+    same_block_buyers: int
+    funded_by_deployer: int
+    kols: int
+
+
+class TokenSniper(TypedDict, total=False):
+    wallet: str
+    role: Literal["sniper"]
+    confirmed_sniper: bool
+    win_rate_pct: float | None
+    labels: list[str]
+    wallet_info: SniperWalletInfo | None
+    entry: SnipeEntry
+    totals: SnipeTotals
+    holding: SnipeHolding
+    pnl: SnipePnl
+    timing: SnipeTiming
+    data_quality: str
+    trades: list[SniperTrade]
+
+
+class TokenSnipersResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    token: SnipedToken
+    deployer: SnipedDeployer
+    summary: TokenSniperSummary
+    snipers: list[TokenSniper]
+
+
+class TokenFirstBuyer(TypedDict, total=False):
+    rank: int
+    wallet: str
+    role: FirstBuyerRole
+    labels: list[str]
+    win_rate_pct: float | None
+    entry: SnipeEntry
+    totals: SnipeTotals
+    holding: SnipeHolding
+    pnl: SnipePnl
+    timing: SnipeTiming
+    data_quality: str
+
+
+class FirstBuyersSummary(TypedDict, total=False):
+    total: int
+    holding: int
+    bought_more: int
+    sold_partial: int
+    sold_all: int
+    held_supply_pct: float | None
+
+
+class FirstBuyersResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    token: SnipedToken
+    summary: FirstBuyersSummary
+    buyers: list[TokenFirstBuyer]
+
+
+class SniperChartPoint(TypedDict, total=False):
+    time: str
+    held_supply_pct: float | None
+    holders: int
+    buy_volume_usd: float | None
+    sell_volume_usd: float | None
+    buyers: int
+    sellers: int
+
+
+class SniperChartResponse(TypedDict, total=False):
+    """``token`` is the token address."""
+
+    blockchain: SniperChain
+    currency: Currency
+    token: str
+    interval: SniperChartInterval
+    points: list[SniperChartPoint]
+
+
+class TokenSnipersBatchItem(TypedDict, total=False):
+    """``found`` is False and ``summary`` None for tokens not tracked since their launch."""
+
+    mint: str
+    found: bool
+    summary: TokenSniperSummary | None
+
+
+class TokenSnipersBatchResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    tokens: list[TokenSnipersBatchItem]
+
+
+class DeployerSniper(TypedDict, total=False):
+    wallet: str
+    sniped_launches: int
+    launches_total: int
+    share_pct: float | None
+    median_entry_seconds: float | None
+    median_hold_seconds: float | None
+    realized_pnl_usd: float | None
+    only_this_dev: bool
+    funded_by_deployer: bool | None
+
+
+class DeployerSnipersResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    deployer: SnipedDeployer
+    snipers: list[DeployerSniper]
+
+
+class WalletClassification(TypedDict, total=False):
+    """``observed`` is False when the wallet was never seen as a sniper on this chain."""
+
+    wallet: str
+    observed: bool
+    is_sniper: bool
+    confirmed_sniper: bool
+    snipes_30d: int
+    distinct_deployers_30d: int
+    win_rate_pct: float | None
+    realized_pnl_usd: float | None
+    median_hold_seconds: float | None
+    is_kol: bool
+    is_smart_money: bool
+    is_deployer: bool
+    deployer_tier: DeployerTier | None
+    wallet_info: SniperWalletInfo | None
+
+
+class ClassifyWalletsResponse(TypedDict, total=False):
+    blockchain: SniperChain
+    currency: Currency
+    wallets: list[WalletClassification]
+
+
+class SniperStreamStats(TypedDict, total=False):
+    confirmed_sniper: bool
+    snipes_30d: int
+    win_rate_pct: float | None
+    median_hold_seconds: float | None
+
+
+class SniperStreamData(TypedDict, total=False):
+    """data of an event on the sniper stream and of a sniper webhook.
+
+    snipe: ``deployer``, ``entry``, ``sniper``, ``wallet_info``. sniper_buy: ``trade``,
+    ``totals``, ``holding``. sniper_sell: ``trade``, ``holding``, ``sold_pct``,
+    ``proceeds_usd``, ``realized_usd``, ``hold_seconds``, ``previous_supply_pct``,
+    ``total_sniper_supply_pct``. sniper_exit: ``exit_type``, ``trade``, ``totals``,
+    ``pnl``, ``timing``.
+    """
+
+    blockchain: SniperChain
+    timestamp: str
+    wallet: str
+    token: SniperTokenRef | None
+    deployer: SnipedDeployer
+    entry: SnipeEntry
+    sniper: SniperStreamStats
+    wallet_info: SniperWalletInfo | None
+    trade: SniperTrade
+    totals: SnipeTotals
+    holding: SnipeHolding
+    sold_pct: float | None
+    proceeds_usd: float | None
+    realized_usd: float | None
+    hold_seconds: float | None
+    previous_supply_pct: float | None
+    total_sniper_supply_pct: float | None
+    exit_type: Literal["sold_all"]
+    pnl: SnipePnl
+    timing: SnipeTiming
+
+
+class SniperStreamMessage(TypedDict, total=False):
+    success: bool
+    channel: str
+    event: SniperEvent
+    data: SniperStreamData
+
+
 # ── webhooks ─────────────────────────────────────────────────────────────────
 
 
 class DeployerWebhook(TypedDict, total=False):
-    """A webhook. ``secret`` is only there on create and rotate_secret,
-    ``recent_deliveries`` only on get."""
+    """A webhook of either ``type``. ``min_tier`` and ``deployers`` are there on type
+    deployer, ``address`` on type sniper. ``secret`` is only there on create and
+    rotate_secret, ``recent_deliveries`` only on get."""
 
     id: str
+    type: WebhookType
     label: str
     url: str
     status: str
-    events: list[WebhookEvent]
+    events: list[WebhookEvent | SniperEvent]
     chains: list[DeployerChain]
     min_tier: DeployerMinTier
     deployers: list[str]
+    address: str
     delivered_count: int
     consecutive_failures: int
     last_success_at: str | None
@@ -1294,7 +1828,7 @@ class DeployerWebhooksResponse(TypedDict, total=False):
 
 
 class DeployerWebhookEvent(TypedDict, total=False):
-    """The body of a webhook call. ``id`` stays the same on every retry.
+    """The body of a deployer webhook call. ``id`` stays the same on every retry.
 
     ``data`` has blockchain, timestamp, token and deployer. A rug adds ``token.rug``,
     almost_bonded adds ``token.almost_bonded``.
@@ -1305,6 +1839,19 @@ class DeployerWebhookEvent(TypedDict, total=False):
     created_at: str
     test: bool
     data: dict[str, Any]
+
+
+class SniperWebhookEvent(TypedDict, total=False):
+    """The body of a sniper webhook call. ``data`` is the same as in the sniper stream.
+
+    A test can show another wallet; ``token`` is None when there was no recent event.
+    """
+
+    id: str
+    event: SniperEvent
+    created_at: str
+    test: bool
+    data: SniperStreamData
 
 
 # ── calls ────────────────────────────────────────────────────────────────────
