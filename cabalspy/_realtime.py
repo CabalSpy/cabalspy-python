@@ -545,7 +545,7 @@ class CabalSpyRealtime:
         same chain replaces its filters.
 
         The sniper stream does the same. Without filters it sends every event of every
-        sniper, on solana about 15 to 20 per second at 1 credit each, so set a filter.
+        sniper, on solana about 6 to 10 per second at 1 credit each, so set a filter.
         """
         given = {
             "stream": stream, "blockchain": blockchain, "type": type, "token": token,

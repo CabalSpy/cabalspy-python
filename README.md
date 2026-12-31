@@ -188,7 +188,7 @@ await rt.subscribe(stream="sniper", blockchain="solana", events=["sniper_exit"],
 await rt.subscribe(stream="sniper", blockchain="bnb", wallets=["0xabc..."])  # a watch list, up to 500
 ```
 
-More filters: `mints`, `deployers` (up to 500 each), `max_entry_seconds` and `min_win_rate`. Each delivered event costs 1 credit. Without filters Solana sends about 15 to 20 events per second, so use filters. One subscription per chain: subscribing again replaces its filters.
+More filters: `mints`, `deployers` (up to 500 each), `max_entry_seconds` and `min_win_rate`. Each delivered event costs 1 credit. Without filters Solana sends about 6 to 10 events per second, so use filters. One subscription per chain: subscribing again replaces its filters.
 
 ## Webhooks
 

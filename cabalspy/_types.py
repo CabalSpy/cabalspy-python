@@ -1474,6 +1474,7 @@ class SniperProfileResponse(TypedDict, total=False):
     blockchain: SniperChain
     currency: Currency
     wallet: str
+    generated_at: str
     period: SniperPeriod
     summary: SniperSummary
     speed: dict[str, float | None]
