@@ -272,7 +272,7 @@ from ._types import (
 )
 from ._webhooks import verify_webhook_signature
 
-__version__ = "0.9.0"
+__version__ = "0.9.1"
 
 __all__ = [
     "__version__",
