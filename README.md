@@ -7,7 +7,7 @@ pip install cabalspy
 pip install "cabalspy[realtime]"   # with the WebSocket streams
 ```
 
-40+ REST endpoints, 9 WebSocket streams and webhooks, sync and async. Free plan, no credit card. [Website](https://www.cabalspy.xyz/) · [Docs](https://docs.cabalspy.xyz/) · [Free API key](https://apidashboard.cabalspy.xyz/register) · [Pricing](https://www.cabalspy.xyz/pricing/)
+40+ REST endpoints, 10 WebSocket streams and webhooks, sync and async. Free plan, no credit card. [Website](https://www.cabalspy.xyz/) · [Docs](https://docs.cabalspy.xyz/) · [Free API key](https://apidashboard.cabalspy.xyz/register) · [Pricing](https://www.cabalspy.xyz/pricing/)
 
 ## What you get
 
@@ -23,7 +23,7 @@ pip install "cabalspy[realtime]"   # with the WebSocket streams
 | **[Signals](https://www.cabalspy.xyz/use-cases/kol-signals/)** | Cluster buys, entries and exits of KOL and smart money wallets | all 6 |
 | **[Bundle detection](https://www.cabalspy.xyz/use-cases/kol-bundle-detection/)** | KOLs that buy together with hidden side wallets | Solana |
 | **[Crypto Calls API](https://www.cabalspy.xyz/calls-api/)** | Curated token calls with measured 24-hour performance | Solana, BNB Chain, Ethereum, Robinhood Chain |
-| **Live data** | 9 WebSocket streams and signed webhooks for launches, bonds, rugs and the trades of a sniper wallet | see [docs](https://docs.cabalspy.xyz/get-started) |
+| **Live data** | 10 WebSocket streams and signed webhooks for launches, bonds, rugs and the trades of a sniper wallet | see [docs](https://docs.cabalspy.xyz/get-started) |
 
 Tier and bond rate exist on Solana, BNB Chain and Robinhood Chain, almost bonded tokens too. Snipers are tracked since December 29, 2026.
 
@@ -302,6 +302,7 @@ async def main():
             blockchain="solana",
             kol={"min_buy": 2, "entry_at": [3, 5, 10], "exit_at": [2, 0]},
         )
+        await rt.subscribe(stream="activity", blockchain="solana", type="kol", category="swap")  # event: wallet_activity
         await rt.subscribe(stream="call", blockchain="solana", tiers=["good"])  # omit blockchain for every chain
         await rt.subscribe(stream="holder", blockchain="bnb", token="0xTOKEN", mode="events")
         await rt.run_forever()

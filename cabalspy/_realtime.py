@@ -52,6 +52,7 @@ from ._constants import (
     DEPLOYER_STREAM_EVENTS,
     DEPLOYER_STREAM_MAX_MINTS,
     DEPLOYER_STREAM_MAX_WALLETS,
+    MOVE_CATEGORIES,
     SNIPER_CHAINS,
     SNIPER_EVENTS,
     SNIPER_STREAM_MAX_LIST,
@@ -181,8 +182,27 @@ def _validate_sniper(sub: dict[str, Any]) -> None:
             )
 
 
+def _validate_activity(sub: dict[str, Any]) -> None:
+    for name, allowed in (("blockchain", CHAINS), ("type", ("kol", "smart")),
+                          ("category", (*MOVE_CATEGORIES, "*"))):
+        value = sub.get(name)
+        if value is None and name == "category":
+            continue
+        if value not in allowed:
+            raise BadRequestError(
+                f"Stream 'activity' needs {name}, one of: {', '.join(allowed)}",
+                code="missing_parameter" if value is None else "invalid_parameter",
+                parameter=name,
+                allowed=list(allowed),
+            )
+
+
 def _validate_subscription(sub: dict[str, Any]) -> None:
     stream = sub.get("stream")
+
+    if stream == "activity":
+        _validate_activity(sub)
+        return
 
     if stream == "bundle":
         chain = sub.get("blockchain", "solana")
@@ -479,6 +499,8 @@ class CabalSpyRealtime:
     def _key(sub: dict[str, Any]) -> str:
         target = sub.get("token") or sub.get("wallet") or "*"
         wtype = sub.get("type") or "+".join(sub.get("wallet_types") or [])
+        if sub.get("stream") == "activity":
+            wtype = f"{wtype}:{sub.get('category', '*')}"
         return f"{sub.get('stream')}:{sub.get('blockchain', 'solana')}:{wtype}:{target}"
 
     async def subscribe(
@@ -509,12 +531,15 @@ class CabalSpyRealtime:
         wallets: Sequence[str] | None = None,
         confirmed_only: bool | None = None,
         max_entry_seconds: float | None = None,
+        category: str | None = None,
         **extra: Any,
     ) -> None:
         """Subscribes to a stream. Re-sent automatically after a reconnect.
 
         Streams and their fields:
           tx       blockchain, type, token
+          activity blockchain, type (kol or smart), category (swap, transfer, liquidity,
+                   other or "*", default "*"), token. Event: wallet_activity
           count    blockchain, token
           signal   blockchain, token, kol={...}, smart={...}, include_wallets,
                    exclude_wallets, min_win_rate, min_token_age, max_token_age (hours)
@@ -557,7 +582,7 @@ class CabalSpyRealtime:
             "min_tier": min_tier, "deployers": deployers, "mints": mints,
             "min_value_usd": min_value_usd, "include_instant": include_instant,
             "wallets": wallets, "confirmed_only": confirmed_only,
-            "max_entry_seconds": max_entry_seconds,
+            "max_entry_seconds": max_entry_seconds, "category": category,
         }
         sub = {**{k: v for k, v in given.items() if v is not None}, **extra}
         _validate_subscription(sub)
@@ -594,8 +619,9 @@ class CabalSpyRealtime:
         # The same subscription may have been made with subscribe_channel().
         head = ".".join(
             str(part)
-            for part in (sub.get("stream"), sub.get("blockchain", "solana"), sub.get("type"))
-            if part
+            for part in (sub.get("stream"), sub.get("blockchain", "solana"), sub.get("type"),
+                         sub.get("category") if sub.get("stream") == "activity" else None)
+            if part and part != "*"
         )
         target = sub.get("token") or sub.get("wallet")
         same = (f"{head}.{target}",) if target and target != "*" else (head, f"{head}.*")

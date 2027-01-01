@@ -33,6 +33,8 @@ from ._constants import (
     CALL_CHAINS,
     CALL_STATS_PERIODS,
     CALL_TIERS,
+    MOVE_CATEGORIES,
+    MoveCategory,
     CHAINS,
     CLASSIFY_MAX_ADDRESSES,
     CURRENCY_BY_CHAIN,
@@ -195,6 +197,9 @@ from ._types import (
     DevHolding,
     DevTrade,
     FeedTransaction,
+    Movement,
+    MovementsResponse,
+    WalletActivityEvent,
     FirstBuyer,
     FirstBuyersResponse,
     FirstBuyersSummary,
@@ -272,7 +277,7 @@ from ._types import (
 )
 from ._webhooks import verify_webhook_signature
 
-__version__ = "0.9.1"
+__version__ = "0.10.0"
 
 __all__ = [
     "__version__",
@@ -307,6 +312,8 @@ __all__ = [
     "ANALYTICS_MODES",
     "CALL_CHAINS",
     "CALL_TIERS",
+    "MOVE_CATEGORIES",
+    "MoveCategory",
     "CALL_STATS_PERIODS",
     "DEPLOYER_CHAINS",
     "DEPLOYER_TIERS",
@@ -417,6 +424,9 @@ __all__ = [
     "SignalWindow",
     "SignalsResponse",
     "FeedTransaction",
+    "Movement",
+    "MovementsResponse",
+    "WalletActivityEvent",
     "TransactionsListResponse",
     "CountResponse",
     "VolumeResponse",

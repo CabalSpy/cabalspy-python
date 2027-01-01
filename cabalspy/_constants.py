@@ -14,6 +14,10 @@ AnalyticsMode = Literal["volume_trend", "most_traded", "win_rate", "top_performe
 
 CHAINS: tuple[Chain, ...] = ("solana", "bnb", "base", "eth", "rh", "elysium")
 
+#: Wallet moves that are not trades.
+MoveCategory = Literal["swap", "transfer", "liquidity", "other"]
+MOVE_CATEGORIES: tuple[MoveCategory, ...] = ("swap", "transfer", "liquidity", "other")
+
 #: Which wallet types each chain actually has. Mirrors CHAIN_REGISTRY on the server.
 WALLET_TYPES_BY_CHAIN: dict[Chain, tuple[WalletType, ...]] = {
     "solana": ("kol", "smart", "whale"),

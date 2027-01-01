@@ -369,9 +369,82 @@ class FeedTransaction(TypedDict, total=False):
     token_amount: float | None
     price_per_token: float | None
     price_per_token_usd: float | None
+    #: The eight fields below are None for trades recorded before they were introduced.
+    category: Literal["trade"] | None
+    subcategory: Literal["buy", "sell"] | None
+    #: SOL, USDC, a token address, or MIXED.
+    paid_with: str | None
+    paid_amount: float | None
+    #: Fees in native currency.
+    network_fee: float | None
+    tip: float | None
+    platform_fee: float | None
+    value_without_fees: float | None
     created_at: str
     profile: WalletProfile
     holdings_after: HoldingsAfter
+
+
+class _MoveFields(TypedDict, total=False):
+    category: MoveCategory
+    subcategory: str | None
+    side: str | None
+    #: The token; for a swap the one received. None for the native coin.
+    mint: str | None
+    token_symbol: str | None
+    token_amount: float | None
+    #: Swap: the token given away.
+    from_mint: str | None
+    from_amount: float | None
+    #: Transfer: the other address.
+    counterparty: str | None
+    value: float | None
+    value_usd: float | None
+    currency: Currency
+    paid_with: str | None
+    paid_amount: float | None
+    network_fee: float | None
+    tip: float | None
+    platform_fee: float | None
+    value_without_fees: float | None
+
+
+class Movement(_MoveFields, total=False):
+    """One swap, transfer, liquidity move or other move of a tracked wallet."""
+
+    tx_signature: str
+    created_at: str
+    profile: WalletProfile
+
+
+class MovementsResponse(TypedDict, total=False):
+    blockchain: Chain
+    category: list[MoveCategory]
+    currency: Currency
+    count: int
+    movements: list[Movement]
+
+
+class ActivityMove(_MoveFields, total=False):
+    signature: str
+    slot: int | None
+    created_at: str | None
+
+
+class WalletActivityData(TypedDict, total=False):
+    wallet: str
+    profile: WalletProfile
+    activity: ActivityMove
+
+
+class WalletActivityEvent(TypedDict, total=False):
+    """Event ``wallet_activity`` of the activity stream."""
+
+    success: bool
+    channel: str
+    event: Literal["wallet_activity"]
+    data: WalletActivityData
+    meta: dict[str, Any]
 
 
 class TransactionsListResponse(TypedDict, total=False):

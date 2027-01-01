@@ -37,6 +37,7 @@ from ._constants import (
     DEPLOYER_TIERS,
     DEPLOYER_TOKEN_STATUSES,
     FIRST_BUYER_ROLES,
+    MOVE_CATEGORIES,
     SNIPERS_BATCH_MAX_MINTS,
     SNIPER_ACTIVITY_TYPES,
     SNIPER_CHAINS,
@@ -105,7 +106,7 @@ __all__ = ["CabalSpy", "AsyncCabalSpy", "Envelope", "DEMO_API_KEY"]
 
 DEFAULT_BASE_URL = "https://api.cabalspy.xyz/v1"
 DEFAULT_WS_URL = "wss://stream.cabalspy.xyz"
-SDK_VERSION = "0.9.1"
+SDK_VERSION = "0.10.0"
 
 #: Public demo key. 20 requests per IP per UTC day, data 15 minutes delayed and
 #: at most 5 rows per list. Use :meth:`CabalSpy.demo` rather than passing it by hand.
@@ -242,6 +243,21 @@ def _one_of(value: str | None, allowed: Sequence[str], parameter: str) -> None:
         )
 
 
+def _move_query(category: str | Sequence[str], wallet_type: str | None = None) -> dict[str, Any]:
+    _one_of(wallet_type, ("kol", "smart"), "type")
+    joined = _csv(category)
+    if not joined:
+        raise BadRequestError(
+            "category must not be empty",
+            code="missing_parameter",
+            parameter="category",
+            allowed=list(MOVE_CATEGORIES),
+        )
+    for name in joined.split(","):
+        _one_of(name.strip(), MOVE_CATEGORIES, "category")
+    return {"category": joined}
+
+
 def _csv(value: Any) -> str | None:
     """A list as a comma separated string. Strings and single values pass through."""
     if value is None or value == "":
@@ -323,6 +339,32 @@ class WalletsResource(_Resource):
             {"blockchain": blockchain, "address": address, "type": type, "limit": limit,
              "cursor": cursor},
         )
+
+    def movements(
+        self,
+        *,
+        blockchain: Chain,
+        address: str,
+        category: str | Sequence[str],
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/wallets/history with ``category``: what one wallet did besides trading.
+
+        Swaps, transfers, liquidity and other moves instead of trades, newest first, for
+        kol and smart wallets. ``category`` is one of swap, transfer, liquidity, other, or
+        a list of them. Maximum ``limit`` 200; page with ``cursor``.
+        """
+        _validate_chain_type(blockchain, None)
+        return self._c._get(
+            "/wallets/history",
+            {"blockchain": blockchain, "address": address, **_move_query(category),
+             "limit": limit, "cursor": cursor},
+        )
+
+    def iter_movements(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every move over all pages. Same arguments as :meth:`movements`."""
+        return self._iterate("movements", "movements", max_pages, filters)
 
     def lookup(self, address: str) -> Any:
         """GET /v1/wallets/lookup — searches an address across all chains and types.
@@ -455,6 +497,33 @@ class TokensResource(_Resource):
     def iter_transactions(self, *, max_pages: int = 100, **filters: Any) -> Any:
         """Every trade over all pages. Same arguments as :meth:`transactions`."""
         return self._iterate("transactions", "transactions", max_pages, filters)
+
+    def movements(
+        self,
+        *,
+        blockchain: Chain,
+        mint: str,
+        type: WalletType | None = None,
+        category: str | Sequence[str],
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/tokens/transactions with ``category``: moves of one token.
+
+        Swaps, transfers, liquidity and other moves instead of trades, newest first, for
+        kol and smart wallets. ``category`` is one of swap, transfer, liquidity, other, or
+        a list of them. Maximum ``limit`` 200; page with ``cursor``.
+        """
+        _validate_chain_type(blockchain, type)
+        return self._c._get(
+            "/tokens/transactions",
+            {"blockchain": blockchain, "mint": mint, "type": type, **_move_query(category, type),
+             "limit": limit, "cursor": cursor},
+        )
+
+    def iter_movements(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every move over all pages. Same arguments as :meth:`movements`."""
+        return self._iterate("movements", "movements", max_pages, filters)
 
     def stats(self, *, blockchain: Chain, mint: str, type: WalletType | None = None) -> Any:
         """GET /v1/tokens/stats — aggregated token statistics.
@@ -700,6 +769,37 @@ class TransactionsResource(_Resource):
                 "mint": mint,
             },
         )
+
+    def movements(
+        self,
+        *,
+        blockchain: Chain,
+        type: WalletType,
+        mint: str | None = None,
+        seconds: int | None = None,
+        minutes: int | None = None,
+        category: str | Sequence[str],
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> Any:
+        """GET /v1/transactions/latest, or /timerange with ``seconds`` or ``minutes``, with ``category``.
+
+        Swaps, transfers, liquidity and other moves instead of trades, newest first, for
+        kol and smart wallets. ``category`` is one of swap, transfer, liquidity, other, or
+        a list of them. Maximum ``limit`` 200; page with ``cursor``.
+        """
+        _validate_chain_type(blockchain, type)
+        query = {"blockchain": blockchain, "type": type, **_move_query(category, type),
+                 "mint": mint, "limit": limit, "cursor": cursor}
+        if seconds or minutes:
+            return self._c._get(
+                "/transactions/timerange", {**query, "seconds": seconds, "minutes": minutes}
+            )
+        return self._c._get("/transactions/latest", query)
+
+    def iter_movements(self, *, max_pages: int = 100, **filters: Any) -> Any:
+        """Every move over all pages. Same arguments as :meth:`movements`."""
+        return self._iterate("movements", "movements", max_pages, filters)
 
     def count(
         self,

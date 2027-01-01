@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "cabalspy"
-version = "0.9.1"
+version = "0.10.0"
 description = "Official Python SDK for the CabalSpy API: KOL, smart money, whale, token deployer, sniper and insider data in real time. 6,700+ labeled wallets on Solana, BNB Chain, Base, Ethereum, Robinhood Chain and Elysium, plus 546,000+ token deployers and 37,000+ snipers on five of them. REST, WebSocket, webhooks."
 readme = "README.md"
 license = "MIT"
