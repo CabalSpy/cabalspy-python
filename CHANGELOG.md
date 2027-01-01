@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.9.0 — unreleased
+## 0.9.0 — 2027-01-01
 
 The Sniper API: wallets whose first buy of a token lands within 3 seconds of its first trade. Chains: `solana`, `bnb`, `base`, `eth`, `rh`. Tracking started on 2026-12-29.
 
